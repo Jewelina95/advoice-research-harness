@@ -15,7 +15,7 @@
   iframe { border: 0; width: 100%; height: 100%; min-height: 0; }
 </style>
 <header>
-  <strong id="notice">公开研究演示 · 合成病例与示例数值</strong>
+  <strong id="notice">公开研究演示 · 合成病例，指标由框架实算</strong>
   <nav aria-label="Language">
     <button type="button" data-lang="zh" lang="zh-CN" aria-pressed="true">中文</button>
     <button type="button" data-lang="en" lang="en" aria-pressed="false">English</button>
@@ -32,8 +32,8 @@
     active = language;
     const english = language === 'en';
     document.documentElement.lang = english ? 'en' : 'zh-CN';
-    notice.textContent = english ? 'Public research demo · Synthetic cases and illustrative values' :
-      '公开研究演示 · 合成病例与示例数值';
+    notice.textContent = english ? 'Public research demo · Computed evidence from synthetic cases' :
+      '公开研究演示 · 合成病例，指标由框架实算';
     app.title = english ? 'ADvoice Clinician Evaluation' : 'ADvoice 医生评测';
     buttons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.lang === language)));
     app.src = language + '.html';

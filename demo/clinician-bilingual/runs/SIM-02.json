@@ -397,5 +397,29 @@
     "available_features": 45,
     "expected_features": 180,
     "scope": "Archived acoustic baseline applied to synthetic audio. Missing features use the trained imputer."
+  },
+  "condition_c_report": {
+    "mode": "evidence_grounded_report",
+    "model": "gpt-5.6-sol",
+    "zh": {
+      "impression": "可见语流片段较短且长停顿较频繁，但总体静默占比较低；其余指标显示言语输出充足、词汇使用多样，未记录填充词或修正。",
+      "summary": "平均语流持续0.75秒 [demo:speech_run_mean_sec]，长停顿9.76次/分钟 [demo:long_pause_rate_min]，静默占比0.14 [demo:silence_fraction]。有声时间占比0.86 [demo:voiced_fraction]，语速195.24词/分钟 [demo:speech_rate_wpm]；词汇多样性比率为0.825 [demo:lexical_ttr]。",
+      "counter": "保留行为包括连续有效输出及无需明显自我修正：平均每轮40.0词 [demo:mean_utterance_words]，填充词和修正均为0.0次/100词 [demo:filler_rate_100w; demo:repair_rate_100w]。",
+      "limitations": "这是仅12.29秒的合成样本；参与者轮次占比为1.0，缺少可用于充分评价互动负担的访谈者轮次 [demo:patient_turn_share]。所有提供的参考值仅为说明性演示参考，并非临床常模。音频可靠性为0.818，文本可靠性为0.95。",
+      "recommendation": "下次复核时采集更长、包含多轮问答的同类结构化访谈，并重新测量长停顿率和平均语流持续时间，以判断当前停顿模式是否重复出现。"
+    },
+    "en": {
+      "impression": "Speech runs were brief and long pauses were frequent, although the overall silence fraction was low; the remaining measures showed ample spoken output, diverse vocabulary, and no recorded fillers or repairs.",
+      "summary": "Mean speech-run duration was 0.75 seconds [demo:speech_run_mean_sec], with 9.76 long pauses/min [demo:long_pause_rate_min] and a silence fraction of 0.14 [demo:silence_fraction]. Voiced-time fraction was 0.86 [demo:voiced_fraction], speech rate was 195.24 words/min [demo:speech_rate_wpm], and lexical diversity was 0.825 [demo:lexical_ttr].",
+      "counter": "Preserved behaviors included sustained effective output without evident self-repair: mean utterance length was 40.0 words/turn [demo:mean_utterance_words], with 0.0 fillers and 0.0 repairs per 100 words [demo:filler_rate_100w; demo:repair_rate_100w].",
+      "limitations": "This was a synthetic 12.29-second sample. Participant turn share was 1.0, so interviewer turns were unavailable for a robust assessment of interaction burden [demo:patient_turn_share]. All supplied reference values are illustrative demo references, not clinical norms. Audio reliability was 0.818 and text reliability was 0.95.",
+      "recommendation": "At the next review, obtain a longer comparable structured interview with multiple question–response turns, then repeat the long-pause-rate and mean-speech-run measurements to assess whether the observed pausing pattern recurs."
+    },
+    "citations": [
+      "demo:silence_fraction",
+      "demo:long_pause_rate_min",
+      "demo:speech_run_mean_sec",
+      "demo:voiced_fraction"
+    ]
   }
 }

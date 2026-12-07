@@ -397,5 +397,29 @@
     "available_features": 45,
     "expected_features": 90,
     "scope": "Archived acoustic baseline applied to synthetic audio. Missing features use the trained imputer."
+  },
+  "condition_c_report": {
+    "mode": "evidence_grounded_report",
+    "model": "gpt-5.6-sol",
+    "zh": {
+      "impression": "本次语义流畅性样本中，填充词较频繁，但语音输出总体连续，且词汇与内容词产出得以保持。",
+      "summary": "填充词率为14.71次/100词，词汇多样性比值为0.735。静默占比为0.187，长停顿为0.00次/分钟，平均连续语音时长为1.079秒；有声时间占比为0.813，语速为139.55词/分钟。",
+      "counter": "可保留行为包括较高的内容词占比（0.824）、无修正（0.00次/100词），以及无长停顿（0.00次/分钟）。",
+      "limitations": "这是单次、较短的合成样本；音频和文本可靠性分别为0.831和0.95。所提供的参考中位数及尺度仅为说明性演示参考，并非临床常模。结果可能受任务熟悉度、语言背景及当次表现影响。",
+      "recommendation": "下次复核时，在相同条件下重复语义流畅性任务，并比较填充词率、内容词占比、词汇多样性、长停顿率及平均连续语音时长是否稳定。"
+    },
+    "en": {
+      "impression": "In this semantic-fluency sample, fillers were frequent, while spoken output remained broadly continuous and lexical and content-word production were preserved.",
+      "summary": "The filler rate was 14.71 events/100 words and lexical diversity was 0.735 ratio. Silence fraction was 0.187 ratio, long-pause rate was 0.00 events/min, and mean speech-run duration was 1.079 seconds; voiced-time fraction was 0.813 ratio and speech rate was 139.55 words/min.",
+      "counter": "Directly preserved behaviors included a content-word ratio of 0.824, no repairs at 0.00 events/100 words, and no long pauses at 0.00 events/min.",
+      "limitations": "This is a single, brief synthetic sample; audio and text reliability were 0.831 and 0.95, respectively. The supplied reference medians and scales are illustrative demonstration references, not clinical norms. Findings may vary with task familiarity, language background, and performance on the day.",
+      "recommendation": "At the next review, repeat the same semantic-fluency task under comparable conditions and compare filler rate, content-word ratio, lexical diversity, long-pause rate, and mean speech-run duration for stability."
+    },
+    "citations": [
+      "demo:silence_fraction",
+      "demo:long_pause_rate_min",
+      "demo:speech_run_mean_sec",
+      "demo:voiced_fraction"
+    ]
   }
 }

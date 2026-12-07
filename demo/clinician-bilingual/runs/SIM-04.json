@@ -397,5 +397,29 @@
     "available_features": 45,
     "expected_features": 90,
     "scope": "Archived acoustic baseline applied to synthetic audio. Missing features use the trained imputer."
+  },
+  "condition_c_report": {
+    "mode": "evidence_grounded_report",
+    "model": "gpt-5.6-sol",
+    "zh": {
+      "impression": "本次语义流畅性样本中，平均连续言语段较短（1.06秒），但未检出长停顿；转录文本呈现连续的水果列举，并重复了一次相同列表。[demo:speech_run_mean_sec] [demo:long_pause_rate_min]",
+      "summary": "静默占比为0.202（20.2%），长停顿率为0.0次/分钟，平均连续言语段为1.06秒；有声时间占比为0.798（79.8%），语速为110.9词/分钟。[demo:silence_fraction] [demo:long_pause_rate_min] [demo:speech_run_mean_sec] [demo:voiced_fraction] [demo:speech_rate_wpm] 词汇指标为TTR 1.00、MATTR50 1.00、内容词比例0.926；填充词和自我修正均为0.0次/100词。[demo:lexical_ttr] [demo:lexical_mattr50] [demo:content_word_ratio] [demo:filler_rate_100w] [demo:repair_rate_100w]",
+      "counter": "保留表现包括无检出的长停顿、填充词或自我修正，并能连续列举多个水果名称。[demo:long_pause_rate_min] [demo:filler_rate_100w] [demo:repair_rate_100w]",
+      "limitations": "样本仅14.61秒，文本混有日常活动、图片描述和水果列举，且水果列表重复，因此词汇多样性和内容词比例未必能代表标准化语义流畅性表现。所给参考值仅为示例性演示参考，并非临床常模。",
+      "recommendation": "下次复核时，在固定时间内使用单一语义类别重新施测，并记录正确且不重复的项目数、重复项、停顿及连续言语段，以便与本次原始表现直接比较。"
+    },
+    "en": {
+      "impression": "In this semantic-fluency sample, mean speech runs were brief (1.06 seconds), although no long pauses were detected; the transcript shows a continuous fruit list followed by repetition of the same list.[demo:speech_run_mean_sec] [demo:long_pause_rate_min]",
+      "summary": "Silence fraction was 0.202 (20.2%), long-pause rate was 0.0 events/min, and mean speech-run duration was 1.06 seconds. Voiced-time fraction was 0.798 (79.8%), with a speech rate of 110.9 words/min.[demo:silence_fraction] [demo:long_pause_rate_min] [demo:speech_run_mean_sec] [demo:voiced_fraction] [demo:speech_rate_wpm] Lexical measures were TTR 1.00, MATTR50 1.00, and content-word ratio 0.926; fillers and repairs were both 0.0 events/100 words.[demo:lexical_ttr] [demo:lexical_mattr50] [demo:content_word_ratio] [demo:filler_rate_100w] [demo:repair_rate_100w]",
+      "counter": "Preserved behaviors included no detected long pauses, fillers, or repairs, together with continuous production of several fruit names.[demo:long_pause_rate_min] [demo:filler_rate_100w] [demo:repair_rate_100w]",
+      "limitations": "The sample lasted only 14.61 seconds and mixed daily-routine content, picture description, and fruit naming; the fruit list was also repeated. Accordingly, lexical-diversity and content-word measures may not represent standardized semantic-fluency performance. Supplied reference values are illustrative demonstration references only, not clinical norms.",
+      "recommendation": "At the next review, repeat testing with one semantic category for a fixed duration and record correct non-repeated items, repetitions, pauses, and speech-run durations for direct comparison with this sample."
+    },
+    "citations": [
+      "demo:silence_fraction",
+      "demo:long_pause_rate_min",
+      "demo:speech_run_mean_sec",
+      "demo:voiced_fraction"
+    ]
   }
 }

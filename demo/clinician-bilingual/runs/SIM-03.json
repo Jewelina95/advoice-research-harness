@@ -377,5 +377,29 @@
     "available_features": 90,
     "expected_features": 90,
     "scope": "Archived acoustic baseline applied to synthetic audio. Missing features use the trained imputer."
+  },
+  "condition_c_report": {
+    "mode": "evidence_grounded_report",
+    "model": "gpt-5.6-sol",
+    "zh": {
+      "impression": "本次自发言语样本以较短的连续言语段为特点，平均每段约0.98秒；同时可见填充词及一次“我得再看看”的中断式表述。",
+      "summary": "静默占比为0.171，长停顿为0.0次/分钟，平均连续言语时长为0.98秒。发声时间占比为0.829，语速为128.30词/分钟。填充词频率为6.06次/100词，词汇多样性比值为0.909。",
+      "counter": "保留表现包括持续的言语输出：发声时间占比为0.829、无长停顿（0.0次/分钟），且词汇多样性比值为0.909。",
+      "limitations": "这是单次、约15.43秒的合成自发言语样本；音频可靠性为0.836、文本可靠性为0.95。所给参考值仅为说明性演示参考，并非临床常模；任务长度和内容也可能影响填充词及词汇多样性。",
+      "recommendation": "下次复核时，在相同录音条件下采集更长的自发叙述，并再次测量平均连续言语时长、填充词频率和词汇多样性，以评估这些表现能否重复。"
+    },
+    "en": {
+      "impression": "This spontaneous-speech sample was characterized by short continuous speech runs, averaging about 0.98 seconds, together with a filler and one interrupted statement indicating a need to look again.",
+      "summary": "Silence fraction was 0.171, long-pause rate was 0.0 events/min, and mean speech-run duration was 0.98 seconds. Voiced-time fraction was 0.829 and speech rate was 128.30 words/min. Filler rate was 6.06 events/100 words, and the lexical-diversity ratio was 0.909.",
+      "counter": "Preserved behavior included sustained spoken output: the voiced-time fraction was 0.829, there were no long pauses (0.0 events/min), and the lexical-diversity ratio was 0.909.",
+      "limitations": "This was a single synthetic spontaneous-speech sample lasting approximately 15.43 seconds; audio reliability was 0.836 and text reliability was 0.95. The supplied references are illustrative demo references, not clinical norms, and task length and content may affect filler and lexical-diversity measures.",
+      "recommendation": "At the next review, obtain a longer spontaneous narrative under comparable recording conditions and repeat measurement of mean speech-run duration, filler rate, and lexical diversity to assess reproducibility."
+    },
+    "citations": [
+      "demo:silence_fraction",
+      "demo:long_pause_rate_min",
+      "demo:speech_run_mean_sec",
+      "demo:voiced_fraction"
+    ]
   }
 }

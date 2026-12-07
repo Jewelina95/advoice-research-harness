@@ -418,5 +418,29 @@
     "available_features": 90,
     "expected_features": 90,
     "scope": "Archived acoustic baseline applied to synthetic audio. Missing features use the trained imputer."
+  },
+  "condition_c_report": {
+    "mode": "evidence_grounded_report",
+    "model": "gpt-5.6-sol",
+    "zh": {
+      "impression": "本次图片描述语速较快、信息密集，但仅覆盖了部分目标内容，并有一定重复；平均言语段较短，提示表达连续性可进一步复核。",
+      "summary": "语速为194.77词/分钟，发声时间比例为0.829；平均言语段时长1.16秒，长停顿4.75次/分钟，静默比例0.171。图片内容单元覆盖率为0.50，信息密度为19.51单元/100词，内容重复率为0.20。以上比较所用参考值仅为说明性演示参考，并非临床常模。",
+      "counter": "保留表现包括：填充词为0次/100词、不确定表达为0次/100词，词汇多样性比率为0.634。",
+      "limitations": "这是单次合成案例的图片描述筛查；音频可靠性为0.82、文本可靠性为0.95。结果可能受任务取样和转录内容重复影响，不能单独用于诊断或纵向判断。",
+      "recommendation": "下次复核时，在相同图片描述条件下再次采样，并逐项比较语速、平均言语段时长、内容覆盖率及重复率，同时核对录音与转录中的重复片段。"
+    },
+    "en": {
+      "impression": "This picture description was rapid and information-dense but covered only part of the target content and included some repetition; the short mean speech runs warrant review of continuity.",
+      "summary": "Speech rate was 194.77 words/min, with a voiced-time fraction of 0.829. Mean speech-run duration was 1.16 seconds, long-pause rate was 4.75 events/min, and silence fraction was 0.171. Picture content-unit coverage was 0.50, information density was 19.51 units/100 words, and content redundancy was 0.20. All comparisons use illustrative demo references, not clinical norms.",
+      "counter": "Preserved behaviors included 0 fillers/100 words, 0 uncertainty expressions/100 words, and a lexical-diversity ratio of 0.634.",
+      "limitations": "This is a single synthetic picture-description screening sample; audio reliability was 0.82 and text reliability was 0.95. Findings may be affected by task sampling and repeated transcript content and cannot independently support diagnosis or longitudinal interpretation.",
+      "recommendation": "At the next review, repeat the picture description under comparable conditions and directly compare speech rate, mean speech-run duration, content coverage, and redundancy, while checking the recording against the repeated transcript segment."
+    },
+    "citations": [
+      "demo:speech_rate_wpm",
+      "demo:voiced_fraction",
+      "demo:speech_run_mean_sec",
+      "demo:long_pause_rate_min"
+    ]
   }
 }

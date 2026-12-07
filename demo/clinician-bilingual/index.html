@@ -21,7 +21,7 @@
     <button type="button" data-lang="en" lang="en" aria-pressed="false">English</button>
   </nav>
 </header>
-<iframe id="app" src="zh.html" title="ADvoice 医生评测"></iframe>
+<iframe id="app" src="zh.html?v=reports-20261207" title="ADvoice 医生评测"></iframe>
 <script>
   const buttons = document.querySelectorAll('[data-lang]');
   const app = document.getElementById('app');
@@ -36,7 +36,7 @@
       '公开研究演示 · 合成病例，指标由框架实算';
     app.title = english ? 'ADvoice Clinician Evaluation' : 'ADvoice 医生评测';
     buttons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.lang === language)));
-    app.src = language + '.html';
+    app.src = language + '.html?v=reports-20261207';
   }
   buttons.forEach(button => button.addEventListener('click', () => show(button.dataset.lang)));
   if (new URLSearchParams(location.search).get('lang') === 'en') show('en');

@@ -1,0 +1,384 @@
+{
+  "schema_version": "public-demo-v3",
+  "case": {
+    "case_id": "SIM-05",
+    "dataset_id": "LOCAL_UPLOAD",
+    "channel_id": "structured_multitask",
+    "channel_name": "Uploaded local audio",
+    "task_name": "Semantic Fluency",
+    "description": "Locally processed upload. The browser demo does not create a clinical prediction.",
+    "evidence_focus": [
+      "audio metrics",
+      "transcript metrics",
+      "state aggregation",
+      "traceability"
+    ],
+    "task_type": "semantic_fluency",
+    "language": "zh",
+    "research_label": "UNLABELED",
+    "data_scope": "local_upload_not_persisted",
+    "duration_sec": 14.618,
+    "original_duration_sec": 14.618,
+    "role_filtered_audio": false,
+    "role_coverage_fraction": 1.0,
+    "transcript": "早上我去了那个地方，嗯，后来就回来了。 图里有个人在拿东西。那个东西，我一时想不起名字。 苹果，嗯，苹果，还有那个，我刚才说过了吗？"
+  },
+  "quality": {
+    "audio_reliability": 0.831,
+    "text_reliability": 0.95,
+    "snr_proxy_db": 69.12,
+    "clipping_fraction": 0.0,
+    "vad_backend": "webrtc_energy_hybrid"
+  },
+  "metric_evidence": [
+    {
+      "id": "demo:silence_fraction",
+      "metric_id": "silence_fraction",
+      "name": "Silence fraction",
+      "value": 0.18698630136986302,
+      "unit": "ratio",
+      "reference_median": 0.34,
+      "reference_scale": 0.12,
+      "directional_z": -1.275,
+      "reliability": 0.831,
+      "source": "audio",
+      "evidence_role": "clinical_state",
+      "reportable": true,
+      "missing": false,
+      "reference_scope": "illustrative_demo_reference_not_a_clinical_norm",
+      "segment_ids": [
+        "uploaded_demo_case:S01",
+        "uploaded_demo_case:S02"
+      ]
+    },
+    {
+      "id": "demo:long_pause_rate_min",
+      "metric_id": "long_pause_rate_min",
+      "name": "Long pauses per minute",
+      "value": 0.0,
+      "unit": "events/min",
+      "reference_median": 5.0,
+      "reference_scale": 3.0,
+      "directional_z": -1.667,
+      "reliability": 0.831,
+      "source": "audio",
+      "evidence_role": "clinical_state",
+      "reportable": true,
+      "missing": false,
+      "reference_scope": "illustrative_demo_reference_not_a_clinical_norm",
+      "segment_ids": [
+        "uploaded_demo_case:S01",
+        "uploaded_demo_case:S02"
+      ]
+    },
+    {
+      "id": "demo:speech_run_mean_sec",
+      "metric_id": "speech_run_mean_sec",
+      "name": "Mean speech-run duration",
+      "value": 1.079090909090909,
+      "unit": "seconds",
+      "reference_median": 2.2,
+      "reference_scale": 0.8,
+      "directional_z": 1.401,
+      "reliability": 0.831,
+      "source": "audio",
+      "evidence_role": "clinical_state",
+      "reportable": true,
+      "missing": false,
+      "reference_scope": "illustrative_demo_reference_not_a_clinical_norm",
+      "segment_ids": [
+        "uploaded_demo_case:S01",
+        "uploaded_demo_case:S02"
+      ]
+    },
+    {
+      "id": "demo:voiced_fraction",
+      "metric_id": "voiced_fraction",
+      "name": "Voiced-time fraction",
+      "value": 0.813013698630137,
+      "unit": "ratio",
+      "reference_median": 0.66,
+      "reference_scale": 0.12,
+      "directional_z": -1.275,
+      "reliability": 0.831,
+      "source": "audio",
+      "evidence_role": "clinical_state",
+      "reportable": true,
+      "missing": false,
+      "reference_scope": "illustrative_demo_reference_not_a_clinical_norm",
+      "segment_ids": [
+        "uploaded_demo_case:S01",
+        "uploaded_demo_case:S02"
+      ]
+    },
+    {
+      "id": "demo:speech_rate_wpm",
+      "metric_id": "speech_rate_wpm",
+      "name": "Speech rate",
+      "value": 139.5539745519223,
+      "unit": "words/min",
+      "reference_median": 118.0,
+      "reference_scale": 28.0,
+      "directional_z": -0.77,
+      "reliability": 0.95,
+      "source": "transcript",
+      "evidence_role": "clinical_state",
+      "reportable": true,
+      "missing": false,
+      "reference_scope": "illustrative_demo_reference_not_a_clinical_norm",
+      "segment_ids": []
+    },
+    {
+      "id": "demo:filler_rate_100w",
+      "metric_id": "filler_rate_100w",
+      "name": "Fillers per 100 words",
+      "value": 14.705882352941176,
+      "unit": "events/100 words",
+      "reference_median": 2.0,
+      "reference_scale": 2.0,
+      "directional_z": 6.353,
+      "reliability": 0.95,
+      "source": "transcript",
+      "evidence_role": "clinical_state",
+      "reportable": true,
+      "missing": false,
+      "reference_scope": "illustrative_demo_reference_not_a_clinical_norm",
+      "segment_ids": []
+    },
+    {
+      "id": "demo:lexical_ttr",
+      "metric_id": "lexical_ttr",
+      "name": "Lexical diversity",
+      "value": 0.7352941176470589,
+      "unit": "ratio",
+      "reference_median": 0.58,
+      "reference_scale": 0.12,
+      "directional_z": -1.294,
+      "reliability": 0.95,
+      "source": "transcript",
+      "evidence_role": "clinical_state",
+      "reportable": true,
+      "missing": false,
+      "reference_scope": "illustrative_demo_reference_not_a_clinical_norm",
+      "segment_ids": []
+    },
+    {
+      "id": "demo:lexical_mattr50",
+      "metric_id": "lexical_mattr50",
+      "name": "Moving-average lexical diversity",
+      "value": 0.7352941176470589,
+      "unit": "ratio",
+      "reference_median": 0.7,
+      "reference_scale": 0.12,
+      "directional_z": -0.294,
+      "reliability": 0.95,
+      "source": "transcript",
+      "evidence_role": "clinical_state",
+      "reportable": true,
+      "missing": false,
+      "reference_scope": "illustrative_demo_reference_not_a_clinical_norm",
+      "segment_ids": []
+    },
+    {
+      "id": "demo:content_word_ratio",
+      "metric_id": "content_word_ratio",
+      "name": "Content-word ratio",
+      "value": 0.8235294117647058,
+      "unit": "ratio",
+      "reference_median": 0.55,
+      "reference_scale": 0.1,
+      "directional_z": -2.735,
+      "reliability": 0.95,
+      "source": "transcript",
+      "evidence_role": "clinical_state",
+      "reportable": true,
+      "missing": false,
+      "reference_scope": "illustrative_demo_reference_not_a_clinical_norm",
+      "segment_ids": []
+    },
+    {
+      "id": "demo:repair_rate_100w",
+      "metric_id": "repair_rate_100w",
+      "name": "Repairs per 100 words",
+      "value": 0.0,
+      "unit": "events/100 words",
+      "reference_median": 2.0,
+      "reference_scale": 2.0,
+      "directional_z": -1.0,
+      "reliability": 0.95,
+      "source": "transcript",
+      "evidence_role": "clinical_state",
+      "reportable": true,
+      "missing": false,
+      "reference_scope": "illustrative_demo_reference_not_a_clinical_norm",
+      "segment_ids": []
+    }
+  ],
+  "state_cards": [
+    {
+      "id": "S01",
+      "name": "Pausing and continuity",
+      "clinical_question": "Are pauses, shortened speech runs, or interrupted starts elevated?",
+      "score": -0.743,
+      "confidence": 0.831,
+      "evidence_ids": [
+        "demo:silence_fraction",
+        "demo:long_pause_rate_min",
+        "demo:speech_run_mean_sec"
+      ]
+    },
+    {
+      "id": "S02",
+      "name": "Output efficiency",
+      "clinical_question": "Is effective spoken output reduced for the available task time?",
+      "score": -0.981,
+      "confidence": 0.896,
+      "evidence_ids": [
+        "demo:voiced_fraction",
+        "demo:speech_rate_wpm"
+      ]
+    },
+    {
+      "id": "S08",
+      "name": "Lexical retrieval and diversity",
+      "clinical_question": "Are fillers increased or lexical diversity reduced?",
+      "score": 2.147,
+      "confidence": 0.95,
+      "evidence_ids": [
+        "demo:filler_rate_100w",
+        "demo:lexical_ttr"
+      ]
+    },
+    {
+      "id": "S07",
+      "name": "Task-specific lexical retrieval",
+      "clinical_question": "Is lexical retrieval, diversity, or content production reduced within the cognitive task?",
+      "score": -1.29,
+      "confidence": 0.95,
+      "evidence_ids": [
+        "demo:lexical_mattr50",
+        "demo:content_word_ratio",
+        "demo:repair_rate_100w"
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "segment_id": "uploaded_demo_case:S01",
+      "start_sec": 0.0,
+      "end_sec": 10.0,
+      "rms_db": -34.39,
+      "voiced_fraction": 0.82,
+      "text": "早上我去了那个地方，嗯，后来就回来了。 图里有个人在拿东西。那个东西，我一时想不起名字。",
+      "text_alignment": "synthetic_demo_partition"
+    },
+    {
+      "segment_id": "uploaded_demo_case:S02",
+      "start_sec": 10.0,
+      "end_sec": 14.62,
+      "rms_db": -35.77,
+      "voiced_fraction": 0.791,
+      "text": "苹果，嗯，苹果，还有那个，我刚才说过了吗？",
+      "text_alignment": "synthetic_demo_partition"
+    }
+  ],
+  "decision": {
+    "status": "not_generated",
+    "reason": "The public synthetic demo validates the evidence pipeline only; it is not a clinical prediction."
+  },
+  "agent_report": {
+    "status": "offline_preview",
+    "title": "Evidence-constrained Agent report preview",
+    "screening_impression": "This synthetic case is unlabeled. The report demonstrates the output contract and does not assign a diagnosis or disease probability.",
+    "observations": [
+      "S08 Lexical retrieval and diversity: evidence score +2.15, completeness 0.95.",
+      "S07 Task-specific lexical retrieval: evidence score -1.29, completeness 0.95.",
+      "S02 Output efficiency: evidence score -0.98, completeness 0.90."
+    ],
+    "evidence_ids": [
+      "demo:filler_rate_100w",
+      "demo:content_word_ratio",
+      "demo:long_pause_rate_min",
+      "demo:speech_run_mean_sec",
+      "demo:lexical_ttr"
+    ],
+    "quality_statement": "Audio reliability 0.83; text reliability 0.95. Quality-control and model-auxiliary measures are not presented as disease evidence.",
+    "next_action": "Use the full, frozen research pipeline for cohort-level prediction. Clinical interpretation requires task context and independent assessment.",
+    "generation": {
+      "mode": "deterministic_offline_preview",
+      "live_model_invoked": false,
+      "full_pipeline_model": "configured in configs/agents/default.yaml"
+    }
+  },
+  "trace": [
+    {
+      "from": "demo:silence_fraction",
+      "to": "S01",
+      "segment_ids": [
+        "uploaded_demo_case:S01",
+        "uploaded_demo_case:S02"
+      ]
+    },
+    {
+      "from": "demo:long_pause_rate_min",
+      "to": "S01",
+      "segment_ids": [
+        "uploaded_demo_case:S01",
+        "uploaded_demo_case:S02"
+      ]
+    },
+    {
+      "from": "demo:speech_run_mean_sec",
+      "to": "S01",
+      "segment_ids": [
+        "uploaded_demo_case:S01",
+        "uploaded_demo_case:S02"
+      ]
+    },
+    {
+      "from": "demo:voiced_fraction",
+      "to": "S02",
+      "segment_ids": [
+        "uploaded_demo_case:S01",
+        "uploaded_demo_case:S02"
+      ]
+    },
+    {
+      "from": "demo:speech_rate_wpm",
+      "to": "S02",
+      "segment_ids": []
+    },
+    {
+      "from": "demo:filler_rate_100w",
+      "to": "S08",
+      "segment_ids": []
+    },
+    {
+      "from": "demo:lexical_ttr",
+      "to": "S08",
+      "segment_ids": []
+    },
+    {
+      "from": "demo:lexical_mattr50",
+      "to": "S07",
+      "segment_ids": []
+    },
+    {
+      "from": "demo:content_word_ratio",
+      "to": "S07",
+      "segment_ids": []
+    },
+    {
+      "from": "demo:repair_rate_100w",
+      "to": "S07",
+      "segment_ids": []
+    }
+  ],
+  "execution": {
+    "mode": "public_offline_demo",
+    "trained_prediction_loaded": false,
+    "diagnostic_agent_invoked": false,
+    "full_run_command": "make full DATASET=ADReSS_2020"
+  },
+  "disclaimer": "Synthetic non-patient demonstration. Illustrative references are not clinical norms and no diagnosis is produced."
+}

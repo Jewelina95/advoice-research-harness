@@ -362,5 +362,20 @@
     "diagnostic_agent_invoked": false,
     "full_run_command": "make full DATASET=ADReSS_2020"
   },
-  "disclaimer": "Synthetic non-patient demonstration. Illustrative references are not clinical norms and no diagnosis is produced."
+  "disclaimer": "Synthetic non-patient demonstration. Illustrative references are not clinical norms and no diagnosis is produced.",
+  "condition_a": {
+    "training_dataset": "TAUKADIAL",
+    "supported_classes": [
+      "HC",
+      "MCI"
+    ],
+    "predicted_label": "HC",
+    "scores": {
+      "HC": 0.5241132400279314,
+      "MCI": 0.4758867599720686
+    },
+    "available_features": 90,
+    "expected_features": 90,
+    "scope": "Archived acoustic baseline applied to synthetic audio. Missing features use the trained imputer."
+  }
 }

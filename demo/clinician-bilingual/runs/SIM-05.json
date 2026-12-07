@@ -380,5 +380,22 @@
     "diagnostic_agent_invoked": false,
     "full_run_command": "make full DATASET=ADReSS_2020"
   },
-  "disclaimer": "Synthetic non-patient demonstration. Illustrative references are not clinical norms and no diagnosis is produced."
+  "disclaimer": "Synthetic non-patient demonstration. Illustrative references are not clinical norms and no diagnosis is produced.",
+  "condition_a": {
+    "training_dataset": "NCMMSC2021_AD",
+    "supported_classes": [
+      "HC",
+      "MCI",
+      "AD"
+    ],
+    "predicted_label": "HC",
+    "scores": {
+      "AD": 0.1401317813805719,
+      "HC": 0.5137798107592313,
+      "MCI": 0.34608840786019684
+    },
+    "available_features": 45,
+    "expected_features": 90,
+    "scope": "Archived acoustic baseline applied to synthetic audio. Missing features use the trained imputer."
+  }
 }

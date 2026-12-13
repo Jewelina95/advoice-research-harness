@@ -611,6 +611,7 @@ def prepare(dataset, branches=None, full_oof=False):
         },
         "base_temperatures": [0.5, 1, 2],
         "agent_weights": [0, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8, 1],
+        "gate_rule": "Full OOF only. Require all classes represented among valid reviews in every meta-training fold, higher macro F1, lower log loss and no drop in accuracy or class recall. Otherwise return S0.",
         "calibration_objective": "development log-loss + .005*alpha**2; ties choose lower alpha",
         "max_output_tokens": 600,
         "timeout_seconds": 75,
@@ -1015,6 +1016,46 @@ def paired(y, p, q, order, classes):
     }
 
 
+def development_gate(y, raw, agent, valid, folds, order, classes, temperatures):
+    """A development diagnostic for frozen OOF features, not an external validation."""
+    folds = np.asarray(folds)
+    valid = np.asarray(valid, dtype=bool)
+    if len(set(folds)) < 2 or "final" in folds:
+        raise ValueError("Invalid development folds")
+    s0 = np.empty_like(raw)
+    joint = np.empty_like(raw)
+    for fold in sorted(set(folds)):
+        train = folds != fold
+        test = ~train
+        if set(y[train]) != set(classes):
+            return {"enabled": False, "reason": "incomplete_supervised_folds"}
+        temp = min(
+            temperatures, key=lambda t: loss(y[train], power(raw[train], t), order)
+        )
+        b = power(raw, temp)
+        adjust, receipt = fit_adjustment(
+            y[train], b[train], agent[train], valid[train], order, classes
+        )
+        if not receipt["joint_enabled"]:
+            return {"enabled": False, "reason": "incomplete_agent_folds"}
+        s0[test], joint[test] = adjust(b[test], agent[test], valid[test])
+    metrics = {
+        k: measurements(y, p, order, classes) for k, p in (("S0", s0), ("J", joint))
+    }
+    ref, candidate = metrics["S0"], metrics["J"]
+    enabled = (
+        candidate["macro_f1"] > ref["macro_f1"]
+        and candidate["accuracy"] >= ref["accuracy"]
+        and candidate["log_loss"] < ref["log_loss"]
+        and all(candidate["recall"][k] >= ref["recall"][k] for k in classes)
+    )
+    return {
+        "enabled": enabled,
+        "reason": "passed" if enabled else "no_consistent_development_gain",
+        "internal_cv": metrics,
+    }
+
+
 def score(dataset):
     freeze, cases, skills = load_frozen(dataset)
     order, classes = tuple(freeze["order"]), tuple(freeze["classes"])
@@ -1059,6 +1100,18 @@ def score(dataset):
             adjust, calibrators[model]["adjustment"] = fit_adjustment(
                 y, base, agent, [e["status"] == "ok" for e in events], order, classes
             )
+            gate = development_gate(
+                y,
+                raw,
+                agent,
+                [e["status"] == "ok" for e in events],
+                [r["fold"] for r in dev],
+                order,
+                classes,
+                freeze["base_temperatures"],
+            )
+            calibrators[model]["gate"] = gate
+            enabled = calibrators[model]["adjustment"]["joint_enabled"]
         for row in test:
             b = power(row["baseline"], temp)
             ap, af = event_probability(cached(row, model, "framework", skills), b)
@@ -1076,7 +1129,17 @@ def score(dataset):
                 arms.append(("H", apply_heads(b[None], ap[None], weights)[0], af))
             if freeze["full_oof"]:
                 s0, joint = adjust(b[None], ap[None], [not af])
-                arms.extend([("S0", s0[0], False), ("J", joint[0], af)])
+                arms.extend(
+                    [
+                        ("S0", s0[0], False),
+                        ("J", joint[0], af or not enabled),
+                        (
+                            "G",
+                            joint[0] if gate["enabled"] else s0[0],
+                            af or not gate["enabled"],
+                        ),
+                    ]
+                )
             for arm, p, fallback in arms:
                 locked.append(
                     {
@@ -1115,7 +1178,11 @@ def score(dataset):
         for r in labels.itertuples()
     }
     yy = np.array([truth[row["case_id"]] for row in test])
-    if set(truth) != {r["case_id"] for r in test} or not set(yy) <= set(classes):
+    if (
+        len(test) != len(truth)
+        or set(truth) != {r["case_id"] for r in test}
+        or not set(yy) <= set(classes)
+    ):
         raise ValueError("Incomplete or unsupported test labels")
     results, effects, native = [], [], []
     arms = sorted({r["arm"] for r in locked})
@@ -1157,11 +1224,28 @@ def score(dataset):
                     "arm": arm,
                     **measurements(yy, p, order, classes),
                     "fallback_n": sum(r["fallback"] for r in rows),
+                    "policy_disabled": (
+                        arm == "J"
+                        and not calibrators[model]["adjustment"]["joint_enabled"]
+                    )
+                    or (arm == "G" and not calibrators[model]["gate"]["enabled"]),
                     "evaluation_role": freeze["evaluation_role"],
                 }
             )
         for arm, reference in (
-            ([("J", "T"), ("J", "S0"), ("J", "S"), ("S0", "S")] if "J" in arms else [])
+            (
+                [
+                    ("G", "S0"),
+                    ("G", "T"),
+                    ("G", "J"),
+                    ("J", "T"),
+                    ("J", "S0"),
+                    ("J", "S"),
+                    ("S0", "S"),
+                ]
+                if "J" in arms
+                else []
+            )
             + [
                 ("F", "S"),
                 ("F", "T"),

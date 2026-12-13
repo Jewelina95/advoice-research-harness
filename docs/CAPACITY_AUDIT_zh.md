@@ -67,3 +67,11 @@ python -m advoice.capacity.run score PREPARE_DrivenData
 ```
 
 结果在 capacity_v2/队列名下。results.json 包含全样本、原生有效子集与同一臂跨模型共同有效子集。paired_effects.csv 的区间为按真实类别分层的受试者配对宏 F1 差值区间。private/locked_predictions.json 先锁定再读取测试标签。B、E 全样本含 S 回退。不要把原生有效子集当作全体，也不要把压力测试混入主效应。
+
+## 全量折外实验的保守策略 G
+
+S0 使用与 J 相同的监督校准流程，只输入基础模型。J 额外输入 Agent 证据。若某个模型在开发集的有效回答缺失任一目标类别，保留其他模型的实验，该模型的 J 和 G 逐例输出 S0。监督标签本身覆盖不完整仍报错。每类有效数见 calibrators.json 的 adjustment.valid_per_class。
+
+G 在开发集按冻结折交叉拟合温度、S0 和 J。仅当各训练折覆盖完整、合并验证预测的宏 F1 严格升高、对数损失严格降低、准确率与每类召回率均不下降时，G 才选 J，否则选 S0。选择过程复用折外基础特征，内层训练样本的基础模型可能见过其他折的标签，因此 internal_cv 只用于开发选择，不能充当独立嵌套验证。仅在未参与选择的独立队列上检验泛化。
+
+保留 J 对 S0、G 对 S0 以及 G 对 J 的配对结果。policy_disabled 标注整臂停用，fallback_n 包括策略停用造成的回退，不能直接当作模型调用失败数。不得将回退后的持平计作 Agent 获益。G 仅在 --full-oof 启用。升级后请使用新实验目录，旧预测锁不覆盖。

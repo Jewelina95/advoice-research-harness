@@ -140,8 +140,10 @@ def fit_adjustment(y, base, agent, valid, order, classes):
     active = [order.index(c) for c in classes]
     target = np.array([order.index(c) for c in y])
     valid = np.asarray(valid, dtype=bool)
-    if not valid.any() or any(not np.any(valid & (target == k)) for k in active):
-        raise ValueError("Insufficient valid OOF class coverage for matched adjustment")
+    if set(target) != set(active) or valid.shape != target.shape:
+        raise ValueError("Invalid supervised development coverage")
+    counts = {c: int(np.sum(valid & (target == order.index(c)))) for c in classes}
+    supported = all(counts.values())
 
     def relative(p):
         z = np.log(np.maximum(p[:, active], 1e-6))
@@ -152,24 +154,35 @@ def fit_adjustment(y, base, agent, valid, order, classes):
             [relative(b), np.where(np.asarray(ok)[:, None], relative(a) - center, 0.0)]
         )
 
-    center = relative(agent[valid]).mean(axis=0)
+    center = (
+        relative(agent[valid]).mean(axis=0) if valid.any() else np.zeros(len(active))
+    )
     x = inputs(base, agent, valid)
 
     def fit(data):
         return LogisticRegression(C=0.1, max_iter=3000).fit(data, target)
 
     control = fit(x[:, : len(active)])
-    joint = fit(x)
+    joint = fit(x) if supported else None
 
     def predict(b, a, ok):
         data = inputs(b, a, ok)
         s, c = np.zeros_like(b), np.zeros_like(b)
         s[:, control.classes_] = control.predict_proba(data[:, : len(active)])
+        if joint is None:
+            return s, s.copy()
         c[:, joint.classes_] = joint.predict_proba(data)
         return s, np.where(np.asarray(ok)[:, None], c, s)
 
-    receipt = {"agent_center": center.tolist(), "classes": control.classes_.tolist()}
+    receipt = {
+        "joint_enabled": supported,
+        "valid_per_class": counts,
+        "agent_center": center.tolist(),
+        "classes": control.classes_.tolist(),
+    }
     for key, model in (("control", control), ("joint", joint)):
+        if model is None:
+            continue
         receipt[key] = {
             "coef": model.coef_.tolist(),
             "intercept": model.intercept_.tolist(),

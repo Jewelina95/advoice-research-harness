@@ -112,14 +112,35 @@ def test_pipeline(tmp_path, monkeypatch, ds):
                     "output": value,
                     "status": "ok",
                 }
+                if model == r.MODELS[0] and row["development_label"] == classes[-1]:
+                    event.update(
+                        status="failed",
+                        response_status="incomplete",
+                        error_type="ValueError",
+                        raw_output="",
+                    )
+                    del event["output"]
                 r.legacy.save(path, event)
     r.score(ds)
     result = json.loads((r.OUT / ds / "results.json").read_text())
-    assert len(result["metrics"]) == (27 if len(classes) == 3 else 24)
+    assert len(result["metrics"]) == (30 if len(classes) == 3 else 27)
     assert len(result["native_diagnostic_only"]) == 12
     assert len(result["common_valid_paired_diagnostic_only"]) == 6
     settings = json.loads((r.OUT / ds / "calibrators.json").read_text())
     assert len({c["shared_weight"] for c in settings.values()}) == 1
+    assert not settings[r.MODELS[0]]["adjustment"]["joint_enabled"]
+    assert settings[r.MODELS[1]]["adjustment"]["joint_enabled"]
+    assert not settings[r.MODELS[0]]["gate"]["enabled"]
+    pred = json.loads((r.OUT / ds / "private/locked_predictions.json").read_text())[
+        "rows"
+    ]
+    lookup = {(a["case_id"], a["arm"]): a for a in pred if a["model"] == r.MODELS[0]}
+    for (cid, arm), a in lookup.items():
+        if arm in {"J", "G"}:
+            assert (
+                a["fallback"]
+                and a["probabilities"] == lookup[cid, "S0"]["probabilities"]
+            )
     event["request_hash"] = "bad"
     r.legacy.save(path, event)
     with pytest.raises(ValueError, match="identity"):
@@ -194,3 +215,15 @@ def test_review_routing_and_noninterference():
     assert not a[2].any()
     with pytest.raises(ValueError, match="overlaps"):
         review_fold(text, groups, y, fit, fit)
+
+
+def test_development_gate_perfect_and_unavailable():
+    names = ("HC", "MCI", "AD")
+    y = np.array(names * 30)
+    raw = np.full((90, 3), 1 / 3)
+    p = np.tile(0.01 + 0.97 * np.eye(3), (30, 1))
+    folds = np.repeat(np.arange(5), 18)
+    args = (folds, names, names, [1, 0.5, 2])
+    assert r.development_gate(y, raw, p, np.ones(90, bool), *args)["enabled"]
+    assert not r.development_gate(y, raw, p, np.zeros(90, bool), *args)["enabled"]
+    assert not r.development_gate(y, raw, raw, np.ones(90, bool), *args)["enabled"]

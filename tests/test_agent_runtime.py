@@ -295,8 +295,8 @@ def _install_deepseek(monkeypatch: pytest.MonkeyPatch, content: str, seen: dict)
             return types.SimpleNamespace(choices=[choice], usage={"prompt_tokens": 40, "completion_tokens": 7})
 
     class _OpenAI:
-        def __init__(self, *, api_key: str, base_url: str, max_retries: int) -> None:
-            assert base_url == "https://api.deepseek.com" and max_retries == 0
+        def __init__(self, *, api_key: str, base_url: str, max_retries: int, timeout: int) -> None:
+            assert base_url == "https://api.deepseek.com" and max_retries == 0 and timeout == 240
             self.chat = types.SimpleNamespace(completions=_Completions())
 
     monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(OpenAI=_OpenAI))

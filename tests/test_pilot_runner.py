@@ -15,6 +15,40 @@ from advoice.pilot.runner import (
 from advoice.pilot.runtime import CacheIdentity, RuntimeBudget, RuntimeValidationError
 
 
+def test_cli_returns_nonzero_when_real_execution_is_blocked(tmp_path, monkeypatch, capsys):
+    import runpy
+
+    config = tmp_path / "config.yaml"
+    config.write_text("paid_execution: true\n", encoding="utf-8")
+    monkeypatch.setattr(PilotRunner, "_preflight", lambda self, stage: {"checked": stage})
+    cli = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/run_evidence_state_pilot.py"))
+    status = cli["main"](["--config", str(config), "--run-dir", str(tmp_path / "run"),
+                          "--stage", "inventory", "--allow-paid"])
+    assert status != 0
+    assert json.loads(capsys.readouterr().out)["stages"][0]["status"] == "blocked"
+
+
+def test_frozen_inventory_and_split_can_be_validated_without_provider(tmp_path):
+    from advoice.pilot.data import write_pilot_artifacts
+    from test_pilot_data import _config, _inventory
+    from advoice.pilot.data import build_pilot_manifest, make_label_rows
+
+    source = _inventory()
+    manifest, exclusions, audit = build_pilot_manifest(_config(), source)
+    freeze = tmp_path / "freeze"
+    write_pilot_artifacts(freeze, source, manifest, exclusions, audit, make_label_rows(manifest, source))
+    run = tmp_path / "run"
+    result = runner_module.validate_frozen_inputs(freeze, run)
+    assert result["development_subjects"] > 0
+    assert result["assigned_subjects"] == len(manifest)
+    assert (run / "split_receipt.json").is_file()
+    assert result["external_calls"] == 0
+
+    (freeze / "split_manifest.csv").write_text("tampered", encoding="utf-8")
+    with pytest.raises(PreflightError, match="Frozen input hash mismatch"):
+        runner_module.validate_frozen_inputs(freeze, tmp_path / "invalid")
+
+
 def test_dry_run_materializes_entire_dag_and_fake_stamp(tmp_path: Path) -> None:
     records = PilotRunner({}, tmp_path, provider="fake", dry_run=True).run("all")
 
@@ -82,7 +116,7 @@ def test_real_run_preflight_requires_only_stage_visible_artifacts(tmp_path: Path
 
 
 def test_disk_cache_survives_restart_and_rejects_tampering(tmp_path: Path) -> None:
-    identity = CacheIdentity(fields=MappingProxyType({"model": "fixture", "round": "v0", "nested": MappingProxyType({"schema": "v1"})}), key="a" * 64)
+    identity = CacheIdentity(fields=MappingProxyType({"model": "fixture", "round": "v0", "tasks": ("picture",), "nested": MappingProxyType({"schema": "v1"})}), key="a" * 64)
     first = DiskAssessmentCache(tmp_path / "cache")
     first.store(identity, {"status": "ok"})
     second = DiskAssessmentCache(tmp_path / "cache")
@@ -182,6 +216,22 @@ def test_score_derives_prediction_and_retains_zero_f1() -> None:
                                       assigned_subjects=assigned, lock=prediction_lock(rows, assigned))
     f1 = next(row for row in scored["metrics"] if row["arm"] == "B" and row["metric"] == "f1_AD")
     assert f1["value"] == 0.0 and f1["undefined_reason"] is None
+
+
+def test_primary_pair_only_scoring_and_matched_fallback():
+    rows = [dict(row, arm="B_matched_J-AS" if row["arm"] == "B" else row["arm"], status="ok")
+            for row in _locked_rows() if row["arm"] in {"B", "J-AS"}]
+    assigned = {"fixture": ("sub_a", "sub_b")}
+    labels = {"sub_a": "HC", "sub_b": "AD"}
+    scored = score_locked_predictions(rows, labels, seed=7, assigned_subjects=assigned,
+                                      lock=prediction_lock(rows, assigned), primary_pair_only=True)
+    paired = scored["paired"][0]
+    assert paired["baseline_arm"] == "B_matched_J-AS"
+    assert paired["macro_f1_bootstrap"]["estimate"] == pytest.approx(2 / 3)
+    rows[-1]["status"] = "fallback"
+    with pytest.raises(RunnerError, match="fallback differs"):
+        score_locked_predictions(rows, labels, seed=7, assigned_subjects=assigned,
+                                 lock=prediction_lock(rows, assigned), primary_pair_only=True)
 
 
 def test_real_stages_are_blocked_without_adapters_and_t7_binds_code_and_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

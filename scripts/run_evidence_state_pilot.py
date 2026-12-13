@@ -14,7 +14,7 @@ from typing import Any
 
 import yaml
 
-from advoice.pilot.runner import PilotRunner, RunnerError, STAGES
+from advoice.pilot.runner import PilotRunner, RunnerError, STAGES, validate_frozen_inputs
 
 
 def _config(path: Path) -> dict[str, Any]:
@@ -29,7 +29,9 @@ def _config(path: Path) -> dict[str, Any]:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run the bounded evidence-state pilot.")
-    parser.add_argument("--config", required=True, type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--config", type=Path)
+    source.add_argument("--validate-freeze", type=Path, help="Validate a local inventory and split without inference.")
     parser.add_argument("--run-dir", required=True, type=Path)
     parser.add_argument("--stage", choices=("all", *STAGES), default="all")
     parser.add_argument("--resume", action="store_true")
@@ -40,8 +42,18 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["local-prepare"]:
+        from advoice.pilot.local_prepare import main as run_local_prepare
+
+        return run_local_prepare(argv[1:])
     args = _parser().parse_args(argv)
     try:
+        if args.validate_freeze is not None:
+            if args.allow_paid or args.resume or args.dry_run or args.stage != "all":
+                raise RunnerError("--validate-freeze is a standalone local check.")
+            print(json.dumps(validate_frozen_inputs(args.validate_freeze, args.run_dir), sort_keys=True))
+            return 0
         if args.allow_paid and args.dry_run:
             raise RunnerError("--allow-paid and --dry-run cannot be combined.")
         runner = PilotRunner(
@@ -57,7 +69,8 @@ def main(argv: list[str] | None = None) -> int:
         {"stage": record["stage"], "status": record["status"], "output_hash": record["output_hash"]}
         for record in records
     ]}, sort_keys=True))
-    return 0
+    expected_status = "dry_run" if args.dry_run else "succeeded"
+    return 0 if all(record["status"] == expected_status for record in records) else 2
 
 
 if __name__ == "__main__":

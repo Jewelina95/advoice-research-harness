@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from advoice.demo import write_public_demo_bundle
+from advoice.legacy.demo import write_public_demo_bundle
 
 
 ROOT = Path(__file__).resolve().parent

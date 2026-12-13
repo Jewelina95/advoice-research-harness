@@ -4,8 +4,11 @@ from __future__ import annotations
 from dataclasses import replace
 from types import MappingProxyType
 
+import pytest
+
 from advoice.evidence import EvidenceProvenance, MetricEvidenceV2
 from advoice.pilot import contracts as c
+from advoice.pilot import learning as l
 from advoice.pilot.runtime import (
     InMemoryAssessmentCache, OperationAuthorization, ProviderCapabilities, ProviderResponse,
     ProviderTerminalOutcome, ProviderUsage, ReplayExecution, RuntimeBudget, RuntimeValidationError, SkillBundle, SkillDocument,
@@ -149,6 +152,16 @@ def test_relevant_evidence_replay_propagates_but_fixed_base_does_not_change() ->
     assert fixed_base_again == fixed_base.base_probabilities
     assert changed_state != fixed_base.state_probabilities
     # This is a fixed-base state-branch replay, not a full raw-input intervention.
+
+
+def test_runtime_bridge_rejects_an_unbound_snapshot() -> None:
+    before = _runtime_snapshot()
+    executor = _Executor()
+    provider = _Provider([_response(_payload(before))])
+    result = assess_and_replay(before, provider, executor, _budget(), InMemoryAssessmentCache())
+    prediction = _oof_pipeline()[0][0]
+    with pytest.raises(l.LearningError, match="snapshot"):
+        l.bind_runtime_assessment(prediction, result, {"state": "timing"})
 
 
 def test_unrelated_metadata_is_prediction_stable_and_quarantined_citation_stays_ineligible() -> None:

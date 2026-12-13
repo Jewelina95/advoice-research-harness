@@ -73,10 +73,9 @@ def _normalise(row: Mapping[str, Any]) -> dict[str, str]:
 
 
 def _task(labels: set[str]) -> tuple[str, tuple[str, ...]]:
-    if labels == {"HC", "AD"}:
-        return "hc_ad", CLASS_ORDERS["hc_ad"]
-    if labels == {"HC", "MCI", "AD"}:
-        return "hc_mci_ad", CLASS_ORDERS["hc_mci_ad"]
+    for task, order in CLASS_ORDERS.items():
+        if labels == set(order):
+            return task, order
     raise ManifestError("Unsupported or incomplete source label mapping.")
 
 

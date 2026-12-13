@@ -42,3 +42,15 @@ paper/**/*.bbl
 paper/**/*.blg
 paper/**/*.out
 paper/*.zip
+
+# Local ADvoice training outputs (keep outside version control)
+**/capacity_v2/
+**/private/locked_predictions.json
+**/private/responses/
+**/private/fold_*/
+**/private/cases.json
+**/READY.json
+**/S_stack.json
+**/S_model.json
+**/T_model.json
+*.gguf

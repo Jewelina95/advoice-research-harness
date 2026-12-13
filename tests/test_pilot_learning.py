@@ -585,6 +585,8 @@ def test_oof_binding_retains_and_verifies_resolved_fold_artifact_fields():
     prediction = rows[0].fold_prediction
     proof = manifest.resolve(prediction.fold_artifact_id)
     assert prediction.base_fit_hash == proof.base_model_artifact_hash
+    assert len(prediction.base_fit_hash) == 64
+    assert int(prediction.base_fit_hash, 16) >= 0
     assert prediction.reference_fit_id == proof.reference_fit_id
     assert prediction.reference_fit_hash == proof.reference_fit_hash
     assert prediction.fold_id == proof.fold_id
@@ -814,6 +816,44 @@ def test_invalid_second_pass_falls_back_directly_to_frozen_b():
     assert predictions["J-AS"].fallback_reason == "v1_failed"
     assert predictions["J-AS"].fallback_arm == "B"
     assert predictions["J-AS"].probabilities == predictions["B"].probabilities
+
+
+def test_primary_pair_uses_matched_baseline_for_failed_agent():
+    rows, labels, manifest = _three_class_rows(invalid_second_pass=0)
+    fitted = l.fit_joint_calibrators(rows, labels, l.CalibrationConfig(), manifest)
+    base, agent = l.predict_primary_agent_pair(rows[0], fitted)
+    assert base.arm == "B_matched_J-AS"
+    assert base.status == "ok"
+    assert agent.arm == "J-AS"
+    assert agent.status == "fallback"
+    assert agent.reason == "v1_failed"
+    assert agent.probabilities == base.probabilities
+    assert agent.predicted == base.predicted
+
+
+def test_primary_pair_keeps_successful_joint_prediction():
+    rows, labels, manifest = _three_class_rows()
+    fitted = l.fit_joint_calibrators(rows, labels, l.CalibrationConfig(), manifest)
+    _, agent = l.predict_primary_agent_pair(rows[0], fitted)
+    original = next(p for p in l.predict_joint(rows[0], fitted) if p.arm == "J-AS")
+    assert agent.status == "ok" == original.status
+    assert agent.probabilities == original.probabilities
+
+
+@pytest.mark.parametrize("task, order", [
+    ("hc_mci", ("HC", "MCI")),
+    ("cognitive_decline", ("no_decline", "decline")),
+])
+def test_binary_endpoint_keeps_source_label_and_direction(task, order):
+    from advoice.pilot.contracts import CLASS_ORDERS
+
+    assert CLASS_ORDERS[task] == order
+    assert l.HEADS_BY_TASK[task] == ("binary",)
+    assert l.agent_contrast({order[0]: 4, order[1]: 1}, "binary") == -3
+    assert l.head_probability((0.7, 0.3), order, "binary") == 0.3
+    assert l.combine_head_probabilities(order, binary=0.3) == pytest.approx((0.7, 0.3))
+    assert l._target(order[0], "binary", order) == 0
+    assert l._target(order[1], "binary", order) == 1
 
 
 def test_three_class_head_combination_and_probability_sum():

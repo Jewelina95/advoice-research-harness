@@ -1,4 +1,10 @@
+> **ADvoice local experiments** — [工程交接与历史记录](docs/ENGINEERING_LOG_zh.md) · [本地训练与最终评分](offline/README_zh.md) · [Agent execution rules](AGENTS.md). Use one explicitly selected cohort. Do not run hosted inference on private cases.
+
 > **For AI agents:** read [`CODEMAP.md`](CODEMAP.md) first (entry points, data flow, what not to read).
+
+[模型能力与融合审计、复算及新版运行说明](docs/CAPACITY_AUDIT_zh.md)
+[本地实测、架构及复现方法](docs/CAPACITY_LOCAL_zh.md)
+
 > Frozen one-off research code lives in `src/advoice/legacy/`; skip it unless a task names it.
 > Tests: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=src python3 -m pytest -q -p no:cacheprovider`
 

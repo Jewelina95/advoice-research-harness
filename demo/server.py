@@ -8,7 +8,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from advoice.demo import (
+from advoice.legacy.demo import (
     PUBLIC_DEMO_CASES,
     analyze_base64_wav,
     analyze_local_manifest_case,

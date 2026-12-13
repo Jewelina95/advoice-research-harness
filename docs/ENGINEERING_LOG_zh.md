@@ -73,3 +73,7 @@ python offline/build.py /tmp/ADvoiceLocal.zip
 ## 2026-12-13 干净环境依赖修复
 
 父版本 d593176。GitHub Actions 运行 49174843351 在收集 tests/test_contract_schemas.py 时缺少 jsonschema，原开发环境已安装该依赖，未触发此问题。agent_runtime.py 的运行时校验同样使用它，因此在 pyproject.toml 主依赖中声明。未修改测试选择、输入、指标或预测。以新提交的 Actions 结果核验，勿把本机测试通过等同于干净环境通过。
+
+## 2026-12-13 演示入口修复
+
+父版本 60e7bd1。在干净检出中按 CI 顺序执行，1354 项通过、3 项跳过后，独立的 demo/run_demo.py 仍报 ModuleNotFoundError。c4d211a 已将演示模块移到 advoice.legacy，两个入口仍导入旧位置。更新 demo/run_demo.py 和 demo/server.py 后，PYTHONPATH=src python demo/run_demo.py 生成四个合成演示结果，PYTHONPATH=src python demo/server.py --help 正常。演示与本地训练包相互独立，未变更研究模型。

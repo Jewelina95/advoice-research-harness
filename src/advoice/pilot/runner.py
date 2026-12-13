@@ -194,6 +194,77 @@ def _contains_truth(value: Any) -> bool:
     return False
 
 
+def validate_frozen_inputs(freeze_dir: Path, output_dir: Path) -> dict[str, Any]:
+    """Validate a local split without opening scoring labels or using a provider."""
+    from collections import Counter
+
+    from .data import load_development_labels
+
+    freeze_dir = Path(freeze_dir)
+    lock_path = freeze_dir / "sha256_manifest.json"
+    lock = _read_json(lock_path)
+    hashes = _mapping(lock.get("files"), "freeze hashes")
+    names = ("split_manifest.csv", "folds.csv", "cohort_status.csv", "development_labels.jsonl")
+    if lock.get("algorithm") != "sha256" or any(
+        not (freeze_dir / name).is_file() or _file_hash(freeze_dir / name) != hashes.get(name)
+        for name in names
+    ):
+        raise PreflightError("Frozen input hash mismatch or missing required input.")
+
+    def rows(name: str) -> list[dict[str, str]]:
+        with (freeze_dir / name).open(newline="", encoding="utf-8") as handle:
+            return list(csv.DictReader(handle))
+
+    subjects = {}
+    assets: dict[str, str] = {}
+    groups: dict[str, str] = {}
+    for row in rows("split_manifest.csv"):
+        try:
+            for name in ("raw_hashes", "class_order", "task_ids"):
+                row[name] = json.loads(row[name])
+            subject = SubjectRow.from_mapping(row)
+            subject.to_inference_dict()
+        except (PilotContractError, KeyError, TypeError, ValueError) as exc:
+            raise PreflightError("Malformed frozen split subject.") from exc
+        if subject.subject_id in subjects:
+            raise PreflightError("Duplicate frozen split subject.")
+        subjects[subject.subject_id] = subject
+        if groups.setdefault(subject.source_group_id, subject.partition) != subject.partition:
+            raise PreflightError("Frozen identity crosses partitions.")
+        if any(assets.setdefault(digest, subject.partition) != subject.partition
+               for digest in subject.raw_hashes.values()):
+            raise PreflightError("Frozen recording crosses partitions.")
+    if not subjects:
+        raise PreflightError("Frozen split is empty.")
+    expected = Counter(
+        (s.dataset_id, s.subject_id, s.fold_id)
+        for s in subjects.values() if s.partition == "development"
+    )
+    actual = Counter((r.get("dataset_id"), r.get("subject_id"), r.get("fold_id")) for r in rows("folds.csv"))
+    if expected != actual:
+        raise PreflightError("Frozen fold assignments differ from split.")
+    labels = load_development_labels(freeze_dir / "development_labels.jsonl")
+    if Counter((r.subject.dataset_id, r.subject.subject_id, r.subject.fold_id) for r in labels) != expected or any(
+        subjects[r.subject.subject_id] != r.subject for r in labels
+    ):
+        raise PreflightError("Development labels differ from frozen split.")
+    status_rows = rows("cohort_status.csv")
+    statuses = {r["cohort_id"]: r["status"] for r in status_rows}
+    if len(statuses) != len(status_rows) or any(
+        statuses.get(s.dataset_id) != "ready" for s in subjects.values()
+    ):
+        raise PreflightError("Frozen split includes unready cohorts or duplicate status.")
+    receipt = {
+        "status": "validated_local_inventory_and_split", "external_calls": 0,
+        "assigned_subjects": len(subjects), "development_subjects": len(labels),
+        "partitions": dict(Counter(s.partition for s in subjects.values())),
+        "cohort_status": statuses, "manifest_sha256": _file_hash(lock_path),
+        "checked_artifacts": {name: hashes[name] for name in names},
+    }
+    _atomic_json(Path(output_dir) / "split_receipt.json", receipt)
+    return receipt
+
+
 @dataclass(frozen=True, slots=True)
 class PreparedCase:
     """A materialized analytical case with no scorer-only field."""
@@ -286,7 +357,7 @@ class DiskAssessmentCache(InMemoryAssessmentCache):
             return None, CacheEvent(identity.key, "miss", "cache_empty")
         record = _read_json(path)
         expected = _hash({"identity": record.get("identity"), "payload": record.get("payload")})
-        if record.get("content_hash") != expected or record.get("identity") != dict(identity.fields):
+        if record.get("content_hash") != expected or record.get("identity") != _plain(identity.fields):
             raise RunnerError("Persistent provider cache identity or content hash mismatch.")
         payload = record.get("payload")
         if not isinstance(payload, Mapping):
@@ -411,6 +482,30 @@ def paired_accuracy_summary(
     }
 
 
+def _paired_macro_f1(truth: Sequence[str], before: Sequence[str], after: Sequence[str],
+                     order: tuple[str, ...], *, seed: int) -> dict[str, Any]:
+    classes = {label: i for i, label in enumerate(order)}
+    y = np.array([classes[label] for label in truth])
+    if len(set(y)) != len(order):
+        return {"estimate": None, "ci_low": None, "ci_high": None, "reason": "class_support_missing"}
+    rng = np.random.default_rng(seed)
+    groups = [np.flatnonzero(y == i) for i in range(len(order))]
+    sampled = np.concatenate([rng.choice(g, size=(2000, len(g))) for g in groups], axis=1)
+
+    def f1(predictions: Sequence[str], indices: np.ndarray) -> np.ndarray:
+        pred = np.array([classes[label] for label in predictions])[indices]
+        actual = y[indices]
+        return np.mean([2 * ((actual == i) & (pred == i)).sum(axis=1)
+                        / ((actual == i).sum(axis=1) + (pred == i).sum(axis=1))
+                        for i in range(len(order))], axis=0)
+
+    all_rows = np.arange(len(y))[None, :]
+    low, high = np.quantile(f1(after, sampled) - f1(before, sampled), [0.025, 0.975])
+    return {"estimate": float((f1(after, all_rows) - f1(before, all_rows))[0]),
+            "ci_low": float(low), "ci_high": float(high), "replicates": 2000,
+            "resampling": "paired_subject_stratified_by_truth"}
+
+
 def prediction_lock(rows: Sequence[Mapping[str, Any]], assigned_subjects: Mapping[str, Sequence[str]]) -> dict[str, str]:
     """Create the immutable lock consumed by the score stage.
 
@@ -440,6 +535,7 @@ def _validate_prediction_lock(
 def score_locked_predictions(
     rows: Sequence[Mapping[str, Any]], labels: Mapping[str, str], *, seed: int,
     assigned_subjects: Mapping[str, Sequence[str]], lock: Mapping[str, Any] | None,
+    primary_pair_only: bool = False,
 ) -> dict[str, Any]:
     """Score immutable predictions. Callers must supply labels only at score stage."""
 
@@ -462,6 +558,8 @@ def score_locked_predictions(
     if set(labels) != assigned_all:
         raise RunnerError("Scoring labels do not exactly match the frozen assigned denominator.")
 
+    primary_arms = ("B_matched_J-AS", "J-AS")
+    scoring_arms = primary_arms if primary_pair_only else _SCORING_ARMS
     grouped: dict[tuple[str, str, tuple[str, ...]], list[Mapping[str, Any]]] = {}
     for row in rows:
         if _contains_truth(row):
@@ -472,7 +570,7 @@ def score_locked_predictions(
             probabilities = tuple(float(item) for item in row["probabilities"])
         except (KeyError, TypeError, ValueError) as exc:
             raise RunnerError("Malformed locked prediction row.") from exc
-        if arm not in _SCORING_ARMS or not order or len(set(order)) != len(order) or len(order) != len(probabilities):
+        if arm not in scoring_arms or not order or len(set(order)) != len(order) or len(order) != len(probabilities):
             raise RunnerError("Locked prediction arm or class order is invalid.")
         if not all(np.isfinite(item) and item >= 0.0 for item in probabilities) or not np.isclose(sum(probabilities), 1.0, atol=1e-9):
             raise RunnerError("Locked prediction probabilities must be finite, non-negative, and sum to one.")
@@ -508,16 +606,29 @@ def score_locked_predictions(
             })
         for row in group:
             by_dataset_subject.setdefault(dataset, {}).setdefault(str(row["subject_id"]), {})[arm] = row
+    if set(by_dataset_subject) != set(assigned_by_dataset):
+        raise RunnerError("Locked predictions omit an assigned cohort.")
     for dataset, subjects in sorted(by_dataset_subject.items()):
         actual_arms = {arm for arms in subjects.values() for arm in arms}
-        missing_arms = set(_REQUIRED_ARMS) - actual_arms
+        missing_arms = set(primary_arms if primary_pair_only else _REQUIRED_ARMS) - actual_arms
         if missing_arms:
             raise RunnerError("Locked predictions are missing required arms: " + ", ".join(sorted(missing_arms)))
-        for arm in ("J-A", "J-S", "J-AS"):
-            baseline_arm = "B_matched" if "B_matched" in actual_arms else "B"
+        for arm in (("J-AS",) if primary_pair_only else ("J-A", "J-S", "J-AS")):
+            baseline_arm = primary_arms[0] if primary_pair_only else ("B_matched" if "B_matched" in actual_arms else "B")
             ids = sorted(subject_id for subject_id, arms in subjects.items() if baseline_arm in arms and arm in arms)
             if set(ids) != set(assigned_by_dataset[dataset]):
                 raise RunnerError("Paired rows must cover every frozen assigned subject.")
+            if primary_pair_only:
+                class_orders = {tuple(subjects[i][a]["class_order"]) for i in ids for a in primary_arms}
+                if len(class_orders) != 1:
+                    raise RunnerError("Primary pair class orders differ.")
+                order = class_orders.pop()
+                for i in ids:
+                    b, c = subjects[i][baseline_arm], subjects[i][arm]
+                    if b.get("status") != "ok" or c.get("status") not in {"ok", "fallback"}:
+                        raise RunnerError("Primary pair requires explicit successful or fallback status.")
+                    if c["status"] == "fallback" and tuple(c["probabilities"]) != tuple(b["probabilities"]):
+                        raise RunnerError("Agent fallback differs from its matched control.")
             truth = [labels[subject_id] for subject_id in ids]
             base = [
                 tuple(str(item) for item in subjects[subject_id][baseline_arm]["class_order"])[
@@ -532,6 +643,9 @@ def score_locked_predictions(
             output["paired"].append({
                 "dataset_id": dataset, "arm": arm, "baseline_arm": baseline_arm,
                 **paired_accuracy_summary(truth, base, candidate, seed=seed),
+                **({"macro_f1_bootstrap": _paired_macro_f1(truth, base, candidate, order, seed=seed),
+                    "fallback_count": sum(subjects[i][arm]["status"] == "fallback" for i in ids)}
+                   if primary_pair_only else {}),
             })
     return output
 

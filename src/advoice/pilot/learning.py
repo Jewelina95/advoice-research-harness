@@ -28,7 +28,8 @@ import numpy as np
 from scipy.optimize import minimize
 from sklearn.linear_model import LogisticRegression
 
-from .contracts import EvidenceSnapshot, FusionRow, PredictionRow, SubjectRow
+from .contracts import ArmAvailability, EvidenceSnapshot, FusionRow, PredictionRow, SubjectRow
+from .runtime import RuntimeResult
 
 
 LEARNING_SCHEMA_VERSION = "advoice.pilot.learning.v4"
@@ -43,7 +44,10 @@ HEADS_BY_TASK = {
     "hc_mci_ad": ("impairment", "stage"),
     "hc_ad": ("binary",),
     "hc_impairment": ("binary",),
+    "hc_mci": ("binary",),
+    "cognitive_decline": ("binary",),
 }
+BINARY_CLASS_ORDERS = (("HC", "AD"), ("HC", "IMPAIRED"), ("HC", "MCI"), ("no_decline", "decline"))
 PRIOR_COEFFICIENTS = (1.0, 0.0, 0.0, 0.0)
 _FOLD_MANIFEST_SEAL = object()
 _DEVELOPMENT_MANIFEST_SEAL = object()
@@ -366,7 +370,7 @@ def _ordered_ids(values: Sequence[str], name: str, *, allow_empty: bool = False)
 
 def _validate_class_order(class_order: Sequence[str]) -> tuple[str, ...]:
     order = tuple(str(value) for value in class_order)
-    if order not in (("HC", "AD"), ("HC", "IMPAIRED"), ("HC", "MCI", "AD")):
+    if order not in (*BINARY_CLASS_ORDERS, ("HC", "MCI", "AD")):
         raise LearningError("Unsupported binary or three-class order.")
     return order
 
@@ -790,6 +794,10 @@ class LinearModelArtifact:
     excluded_ids: tuple[str, ...]
     seed: int
     artifact_id: str = ""
+
+    @property
+    def content_hash(self) -> str:
+        return _digest(self.to_dict(include_id=False))
 
     def __post_init__(self) -> None:
         order = _validate_class_order(self.class_order)
@@ -1341,7 +1349,7 @@ class FoldArtifactProof:
             validation_ids=artifact.validation_ids,
             validation_subject_groups=artifact.validation_subject_groups,
             excluded_ids=artifact.excluded_ids,
-            base_model_artifact_hash=artifact.base_model.artifact_id,
+            base_model_artifact_hash=artifact.base_model.content_hash,
             replay_model_artifact_hash=artifact.replay_model.artifact_id,
             reference_fit_id=artifact.reference_fit_id,
             reference_fit_hash=artifact.reference_fit_hash,
@@ -2008,7 +2016,7 @@ def predict_fold(fold_artifact: FoldArtifact, case_inputs: FoldCaseInput) -> Fol
         validation_id=None if fold_artifact.final_refit else subject.subject_id,
         validation_group_id=None if fold_artifact.final_refit else subject.source_group_id,
         final_refit=fold_artifact.final_refit, base_fit_id=fold_artifact.base_fit_id,
-        base_fit_hash=fold_artifact.base_model.artifact_id,
+        base_fit_hash=fold_artifact.base_model.content_hash,
         reference_fit_id=fold_artifact.reference_fit_id,
         reference_fit_hash=fold_artifact.reference_fit_hash,
         output_receipt=receipt,
@@ -2707,10 +2715,10 @@ def agent_contrast(scores: Mapping[str, int], head: str) -> float:
             raise LearningError("Stage contrast requires MCI and AD scores.")
         return float(scores["AD"] - scores["MCI"])
     if head == "binary":
-        if "HC" not in scores or len(scores) != 2:
-            raise LearningError("Binary contrast requires HC and one positive class.")
-        positive = next(label for label in scores if label != "HC")
-        return float(scores[positive] - scores["HC"])
+        order = next((order for order in BINARY_CLASS_ORDERS if set(order) == set(scores)), None)
+        if order is None:
+            raise LearningError("Binary contrast requires a registered binary endpoint.")
+        return float(scores[order[1]] - scores[order[0]])
     raise LearningError(f"Unknown calibration head: {head}")
 
 
@@ -2724,8 +2732,9 @@ def head_probability(probabilities: Sequence[float], class_order: Sequence[str],
         impaired = by_class["MCI"] + by_class["AD"]
         return 0.5 if impaired <= 0.0 else by_class["AD"] / impaired
     if head == "binary":
-        positive = next(label for label in order if label != "HC")
-        return by_class[positive]
+        if order not in BINARY_CLASS_ORDERS:
+            raise LearningError("Binary head requires a registered binary endpoint.")
+        return by_class[order[1]]
     raise LearningError(f"Unknown calibration head: {head}")
 
 
@@ -2762,7 +2771,7 @@ def _features_for_arm(row: CalibrationRow, arm: str, head: str) -> tuple[float, 
     return base, agent, state
 
 
-def _target(label: str, head: str) -> float | None:
+def _target(label: str, head: str, class_order: tuple[str, ...]) -> float | None:
     if head == "impairment":
         return float(label != "HC")
     if head == "stage":
@@ -2770,7 +2779,9 @@ def _target(label: str, head: str) -> float | None:
             return None
         return float(label == "AD")
     if head == "binary":
-        return float(label != "HC")
+        if class_order not in BINARY_CLASS_ORDERS or label not in class_order:
+            raise LearningError("Label does not match the binary endpoint.")
+        return float(label == class_order[1])
     raise LearningError(f"Unknown calibration head: {head}")
 
 
@@ -2798,7 +2809,7 @@ def _fit_binary_head(
         subject_id = row.subject.subject_id
         if subject_id not in labels:
             raise LearningError(f"Missing development label for {subject_id}.")
-        target = _target(labels[subject_id], head)
+        target = _target(labels[subject_id], head, class_order)
         if target is None:
             continue
         if arm != "B" and row.arm_refusal_reasons[arm] is not None:
@@ -3005,7 +3016,7 @@ def combine_head_probabilities(
         if binary is None:
             raise LearningError("Binary class order requires a binary head probability.")
         positive = _clip_probability(binary)
-        values = {"HC": 1.0 - positive, next(label for label in order if label != "HC"): positive}
+        values = {order[0]: 1.0 - positive, order[1]: positive}
     else:
         if impairment is None or stage is None:
             raise LearningError("Three-class output requires impairment and stage heads.")
@@ -3215,7 +3226,100 @@ def predict_joint(
     return tuple(predictions)
 
 
+def bind_runtime_assessment(
+    prediction: FoldPrediction, result: RuntimeResult, state_features: Mapping[str, str],
+) -> CalibrationRow:
+    """Bind runtime output and derive state probabilities from the frozen replay fit."""
+    snapshot = prediction.evidence_snapshot
+    v0, v1, replay = result.assessment_v0, result.assessment_v1, result.replay
+    if v0.snapshot_hash != snapshot.snapshot_hash or (replay is not None and replay.before != snapshot):
+        raise LearningError("Runtime assessment does not match the prediction snapshot.")
+    if set(state_features) != set(prediction.replay_context.replay_model.feature_names):
+        raise LearningError("Replay state features do not match the frozen predictor.")
+    before = after = None
+    if replay is not None and replay.valid:
+        if replay.replay_model_id != prediction.replay_context.replay_model.model_id:
+            raise LearningError("Replay model ID differs from the frozen predictor.")
+        if set(state_features.values()) - set(replay.before_state_scores):
+            raise LearningError("Replay features refer to undeclared states.")
+        original = {name: replay.before_state_scores[state] for name, state in state_features.items()}
+        if original != dict(prediction.output_receipt.state_features):
+            raise LearningError("Pre-replay state scores differ from the fitted feature receipt.")
+        before = prediction.state_probabilities
+        updated = {name: replay.after_state_scores.get(state) for name, state in state_features.items()}
+        after = prediction.replay_context.score_after(updated)
+    js_reason = ("replay_missing" if replay is None else "replay_failed" if not replay.valid else
+                 "replay_inputs_missing" if all(value is None for scores in (
+                     replay.before_state_scores, replay.after_state_scores, replay.state_delta,
+                 ) for value in scores.values()) else None)
+    ja_reason = None if v0.status == "ok" else "v0_failed"
+    required = bool(replay and replay.valid and replay.accepted_ops and replay.meaningful_change)
+    jas_reason = ja_reason or (("v1_missing" if v1 is None else "v1_failed" if v1.status != "ok" else None)
+                               if required else None) or js_reason
+
+    def availability(reason: str | None) -> ArmAvailability:
+        return ArmAvailability(available=reason is None, valid=reason is None,
+                               fallback_reason=reason, fallback_arm="B" if reason else None)
+
+    reasons = (ja_reason, js_reason, jas_reason)
+    valid_count = sum(reason is None for reason in reasons)
+    subject = prediction.subject
+    fusion = FusionRow(subject=subject, dataset_id=subject.dataset_id, subject_id=subject.subject_id,
+                       partition=subject.partition, fold_id=subject.fold_id, base_fit_id=prediction.base_fit_id,
+                       base_fit_hash=prediction.base_fit_hash, reference_fit_id=prediction.reference_fit_id,
+                       reference_fit_hash=prediction.reference_fit_hash, base_probabilities=prediction.base_probabilities,
+                       assessment_v0=v0, assessment_v1=v1, replay=replay, parent_snapshot_hash=snapshot.snapshot_hash,
+                       child_snapshot_hash=replay.child_hash if replay else snapshot.snapshot_hash,
+                       replay_delta=replay.state_delta if replay else {}, v1_required=required,
+                       j_a=availability(ja_reason), j_s=availability(js_reason), j_as=availability(jas_reason),
+                       validity="valid" if valid_count == 3 else "partial" if valid_count else "invalid")
+    return CalibrationRow.from_fusion(fusion, fold_prediction=prediction,
+                                      state_probabilities_before=before, state_probabilities_after=after)
+
+
+@dataclass(frozen=True, slots=True)
+class PrimaryAgentPrediction:
+    """Complete-system prediction for the matched Agent on/off experiment."""
+
+    subject: SubjectRow
+    arm: Literal["J-AS"]
+    probabilities: tuple[float, ...] | None
+    predicted: str | None
+    status: Literal["ok", "fallback", "unavailable"]
+    reason: str | None
+    calibrator_id: str | None
+    trace_ids: tuple[str, ...]
+
+
+def predict_primary_agent_pair(
+    row: CalibrationRow, calibrators: JointCalibrators,
+) -> tuple[MatchedBaselinePrediction, PrimaryAgentPrediction]:
+    """Use the paired control as fallback so failed Agent calls add zero effect."""
+    control = next(
+        item for item in predict_matched_baselines(row, calibrators)
+        if item.arm == "B_matched_J-AS"
+    )
+    refusal = row.arm_refusal_reasons["J-AS"]
+    joint = None if refusal is not None else _score_arm(row, calibrators, "J-AS")
+    if control.probabilities is None:
+        return control, PrimaryAgentPrediction(
+            row.subject, "J-AS", None, None, "unavailable",
+            control.unavailable_reason, None, control.trace_ids,
+        )
+    if joint is None:
+        return control, PrimaryAgentPrediction(
+            row.subject, "J-AS", control.probabilities, control.predicted, "fallback",
+            refusal or "calibrator_unestimable", control.calibrator_id, control.trace_ids,
+        )
+    predicted = row.subject.class_order[int(np.argmax(np.asarray(joint)))]
+    return control, PrimaryAgentPrediction(
+        row.subject, "J-AS", joint, predicted, "ok", None,
+        calibrators.artifact_id, (row.fusion_hash, calibrators.artifact_id),
+    )
+
+
 __all__ = [
+    "PrimaryAgentPrediction", "bind_runtime_assessment", "predict_primary_agent_pair",
     "ARMS", "CALIBRATED_ARMS", "EXISTING_FUSION_SYMBOL", "FULL_BASE_PREDICTOR_SYMBOL",
     "PILOT_PREDICTOR_SCOPE", "STATE_REPLAY_PREDICTOR_SYMBOL", "CalibrationConfig",
     "CalibrationRow", "FixedPilotBasePredictorAdapter",

@@ -24,7 +24,7 @@ from advoice.state_graph import deserialize_state_card_ids
 
 SCHEMA_VERSION = "advoice.pilot.v1"
 Partition = Literal["engineering_canary", "development", "holdout", "stress"]
-Task = Literal["hc_mci_ad", "hc_ad", "hc_impairment"]
+Task = Literal["hc_mci_ad", "hc_ad", "hc_impairment", "hc_mci", "cognitive_decline"]
 Observation = Literal["observed", "not_observable", "missing", "conflicted"]
 Role = Literal["participant", "examiner", "other", "unknown"]
 Arm = Literal["B_raw", "B", "J-A", "J-S", "J-AS"]
@@ -32,6 +32,8 @@ CLASS_ORDERS = MappingProxyType({
     "hc_mci_ad": ("HC", "MCI", "AD"),
     "hc_ad": ("HC", "AD"),
     "hc_impairment": ("HC", "IMPAIRED"),
+    "hc_mci": ("HC", "MCI"),
+    "cognitive_decline": ("no_decline", "decline"),
 })
 
 

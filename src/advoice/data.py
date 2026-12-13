@@ -214,6 +214,28 @@ def _write_manifest_audit(
     task_counts = (
         frame["task_type"].fillna("unknown").astype(str).value_counts().sort_index().to_dict()
     )
+    segmentation_audit = {}
+    if "segmentation_path" in frame.columns:
+        segmentation_audit = {
+            "missing_segmentation_recordings": int(
+                frame["segmentation_path"].fillna("").astype(str).eq("").sum()
+            ),
+            "train_missing_segmentation_recordings": int(
+                frame.loc[frame["split"].eq("train"), "segmentation_path"]
+                .fillna("").astype(str).eq("").sum()
+            ),
+            "segmentation_unavailable_recordings": int(
+                frame.get("speaker_role_source", pd.Series(index=frame.index, dtype=str))
+                .fillna("").astype(str).eq("unavailable").sum()
+            ),
+        }
+    official_label_source = {}
+    if dataset.get("use_official_test", False):
+        official_label_source = {
+            "official_test_label_path": str(dataset.get("official_test_label_path", "")),
+            "official_test_label_provenance": str(dataset.get("official_test_label_provenance", "")),
+            "official_test_label_sha256": str(frame.loc[frame["split"].eq("test"), "official_test_label_sha256"].iloc[0]),
+        }
     audit = {
         "dataset_id": dataset["dataset_id"],
         "channel": dataset["channel"],
@@ -242,6 +264,8 @@ def _write_manifest_audit(
         "passed": not overlap and not duplicate_case_ids and not cross_split_duplicate_rows and conflicts.empty and bool(train_subjects) and bool(test_subjects),
         "warnings": warnings or [],
         **acquisition_audit,
+        **segmentation_audit,
+        **official_label_source,
     }
     json_dump(audit, audit_path)
     if not audit["passed"]:
@@ -283,14 +307,24 @@ def build_adress2020_manifest(paths: ProjectPaths, dataset: dict[str, Any], mani
     base = root / dataset["managed_train_root"]
     rows = []
     for folder, label in [("cc", "HC"), ("cd", "AD")]:
-        for cha in sorted((base / "transcription" / folder).glob("*.cha")):
-            wav = base / "Full_wave_enhanced_audio" / folder / f"{cha.stem}.wav"
-            if wav.exists():
-                row = _generic_row(dataset, wav, cha.stem, label, "pending", str(cha), language="en", speaker_role_source="CHAT_PAR_INV")
-                row["analysis_intervals"] = json.dumps(patient_intervals_from_cha(cha))
-                rows.append(row)
-    frame = _stable_subject_split(pd.DataFrame(rows), float(dataset["test_size"]), int(dataset["split_seed"]))
-    _write_manifest_audit(frame, dataset, manifest_path, audit_path, ["Official challenge test labels are unavailable locally; holdout comes from official training subjects."])
+        for wav in sorted((base / "Full_wave_enhanced_audio" / folder).rglob("*.wav")):
+            cha = base / "transcription" / folder / f"{wav.stem}.cha"
+            if not cha.is_file():
+                raise ValueError(f"ADReSS training audio lacks its expected CHAT transcript: {wav}")
+            row = _generic_row(dataset, wav, wav.stem, label, "pending", str(cha), language="en", speaker_role_source="CHAT_PAR_INV")
+            row["analysis_intervals"] = json.dumps(patient_intervals_from_cha(cha))
+            rows.append(row)
+    if dataset.get("use_official_test", False):
+        rows.extend(_official_test_rows(paths, dataset, "adress2020"))
+    frame = pd.DataFrame(rows)
+    if dataset.get("use_official_test", False):
+        frame.loc[frame["split"].eq("pending"), "split"] = "train"
+    else:
+        frame = _stable_subject_split(frame, float(dataset["test_size"]), int(dataset["split_seed"]))
+    warnings = [] if dataset.get("use_official_test", False) else [
+        "Official test split is not enabled; holdout comes from official training subjects."
+    ]
+    _write_manifest_audit(frame, dataset, manifest_path, audit_path, warnings)
 
 
 def build_adresso_manifest(paths: ProjectPaths, dataset: dict[str, Any], manifest_path: Path, audit_path: Path) -> None:
@@ -298,15 +332,122 @@ def build_adresso_manifest(paths: ProjectPaths, dataset: dict[str, Any], manifes
     base = root / dataset["managed_train_root"]
     rows = []
     for folder, label in dataset["folder_labels"].items():
-        for segmentation in sorted((base / "segmentation" / folder).glob("*.csv")):
-            wav = base / "audio" / folder / f"{segmentation.stem}.wav"
-            if wav.exists():
-                row = _generic_row(dataset, wav, segmentation.stem, label, "pending", "", language="en", speaker_role_source="distributed_segmentation")
-                row["segmentation_path"] = str(segmentation)
-                row["analysis_intervals"] = json.dumps(patient_intervals_from_segmentation(segmentation))
-                rows.append(row)
-    frame = _stable_subject_split(pd.DataFrame(rows), float(dataset["test_size"]), int(dataset["split_seed"]))
-    _write_manifest_audit(frame, dataset, manifest_path, audit_path, ["Official test labels are unavailable locally; holdout comes from official training subjects."])
+        audio_root = base / "audio" / folder
+        segmentation_root = base / "segmentation" / folder
+        for wav in sorted(audio_root.rglob("*.wav")):
+            segmentation = segmentation_root / f"{wav.stem}.csv"
+            has_segmentation = segmentation.is_file()
+            role_source = "distributed_segmentation" if has_segmentation else "unavailable"
+            row = _generic_row(dataset, wav, wav.stem, label, "pending", "", language="en", speaker_role_source=role_source)
+            row["segmentation_path"] = str(segmentation) if has_segmentation else ""
+            row["analysis_intervals"] = (
+                json.dumps(patient_intervals_from_segmentation(segmentation)) if has_segmentation else "[]"
+            )
+            rows.append(row)
+    if dataset.get("use_official_test", False):
+        rows.extend(_official_test_rows(paths, dataset, "adresso"))
+    frame = pd.DataFrame(rows)
+    if dataset.get("use_official_test", False):
+        frame.loc[frame["split"].eq("pending"), "split"] = "train"
+    else:
+        frame = _stable_subject_split(frame, float(dataset["test_size"]), int(dataset["split_seed"]))
+    missing_segmentation = int(
+        frame.loc[frame["split"].eq("train"), "segmentation_path"].fillna("").eq("").sum()
+    )
+    warnings = [f"{missing_segmentation} ADReSSo training audio recordings have no distributed segmentation; role intervals are unavailable."] if missing_segmentation else []
+    if not dataset.get("use_official_test", False):
+        warnings.append("Official test split is not enabled; holdout comes from official training subjects.")
+    _write_manifest_audit(frame, dataset, manifest_path, audit_path, warnings)
+
+
+def _official_labels(path: Path, kind: str, allowed: set[str]) -> dict[str, str]:
+    if kind == "adress2020":
+        frame = pd.read_csv(path, sep=";", dtype=str, skipinitialspace=True)
+    else:
+        frame = pd.read_csv(path, dtype=str)
+    columns = {str(column).strip().lower(): column for column in frame.columns}
+    if "id" not in columns or "prediction" not in columns:
+        raise ValueError(f"Official label file must contain ID and Prediction columns: {path}")
+    result: dict[str, str] = {}
+    for case_id, raw_label in frame[[columns["id"], columns["prediction"]]].itertuples(index=False, name=None):
+        if pd.isna(case_id) or pd.isna(raw_label):
+            raise ValueError(f"Missing official ID or label in {path}")
+        case_id = str(case_id).strip()
+        label = str(raw_label).strip()
+        if not case_id or not label or label.lower() == "nan":
+            raise ValueError(f"Missing official ID or label in {path}")
+        if label not in allowed:
+            raise ValueError(f"Unknown official label {label!r} in {path}")
+        if case_id in result:
+            raise ValueError(f"Duplicate official ID {case_id!r} in {path}")
+        result[case_id] = label
+    if not result:
+        raise ValueError(f"No official labels found in {path}")
+    return result
+
+
+def _official_test_rows(paths: ProjectPaths, dataset: dict[str, Any], kind: str) -> list[dict[str, Any]]:
+    if not dataset.get("managed_test_root"):
+        raise ValueError("use_official_test requires managed_test_root")
+    if not dataset.get("official_test_label_path") or not dataset.get("official_test_label_provenance"):
+        raise ValueError(
+            "use_official_test requires official_test_label_path and official_test_label_provenance"
+        )
+    base = _resolve_raw_path(paths, dataset["raw_path"]) / dataset["managed_test_root"]
+    raw_root = _resolve_raw_path(paths, dataset["raw_path"])
+    configured_labels = Path(str(dataset["official_test_label_path"]))
+    label_path = configured_labels if configured_labels.is_absolute() else raw_root / configured_labels
+    if kind == "adress2020":
+        audio_paths = sorted((base / "Full_wave_enhanced_audio").rglob("*.wav"))
+    elif kind == "adresso":
+        audio_paths = sorted((base / "audio").rglob("*.wav"))
+    else:
+        raise ValueError(f"Unknown official dataset kind: {kind}")
+    if not label_path.is_file():
+        raise FileNotFoundError(f"Official test label file not found: {label_path}")
+    labels = _official_labels(label_path, kind, set(dataset.get("labels", ["HC", "AD"])))
+    label_sha256 = sha256_file(label_path)
+    audio_by_id: dict[str, Path] = {}
+    for audio in audio_paths:
+        if audio.stem in audio_by_id:
+            raise ValueError(f"Duplicate official audio ID {audio.stem!r} under {base}")
+        audio_by_id[audio.stem] = audio
+    if set(labels) != set(audio_by_id):
+        missing_audio = sorted(set(labels) - set(audio_by_id))
+        missing_label = sorted(set(audio_by_id) - set(labels))
+        raise ValueError(
+            f"Official test ID/audio mismatch under {base}: "
+            f"labels_without_audio={len(missing_audio)}, audio_without_labels={len(missing_label)}"
+        )
+    rows = []
+    transcript_by_id = (
+        {cha.stem: cha for cha in (base / "transcription").rglob("*.cha")}
+        if kind == "adress2020" else {}
+    )
+    for case_id, label in labels.items():
+        transcript = transcript_by_id.get(case_id)
+        segmentation = base / "segmentation" / f"{case_id}.csv" if kind == "adresso" else None
+        has_segmentation = bool(segmentation and segmentation.is_file())
+        row = _generic_row(
+            dataset, audio_by_id[case_id], case_id, label, "test",
+            str(transcript) if transcript else "", language="en",
+            speaker_role_source=(
+                "CHAT_PAR_INV" if transcript else
+                "distributed_segmentation" if has_segmentation else "unavailable"
+            ),
+        )
+        row["case_id"] = case_id
+        row["official_test_label_sha256"] = label_sha256
+        if transcript:
+            row["analysis_intervals"] = json.dumps(patient_intervals_from_cha(transcript))
+        elif has_segmentation and segmentation is not None:
+            row["analysis_intervals"] = json.dumps(patient_intervals_from_segmentation(segmentation))
+        else:
+            row["analysis_intervals"] = "[]"
+        if kind == "adresso":
+            row["segmentation_path"] = str(segmentation) if has_segmentation and segmentation else ""
+        rows.append(row)
+    return rows
 
 
 def build_process2_manifest(paths: ProjectPaths, dataset: dict[str, Any], manifest_path: Path, audit_path: Path) -> None:

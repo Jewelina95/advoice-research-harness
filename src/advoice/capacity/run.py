@@ -487,6 +487,9 @@ def prepare(dataset, branches=None, full_oof=False):
             if c.startswith(("state_", "rel_")) and wide[c].dtype.kind in "fiu"
         )
         x = features.loc[fit + targets, cols].join(wide[state_cols])
+        traditional = fit_predict(
+            features.loc[fit, cols], labels.loc[fit], features.loc[targets, cols], order
+        )
         if matrices:
             target_indices = (
                 np.arange(len(dev), len(ids)) if name == "final" else target_ix
@@ -496,7 +499,7 @@ def prepare(dataset, branches=None, full_oof=False):
             )
         else:
             prediction = fit_predict(x.loc[fit], labels.loc[fit], x.loc[targets], order)
-        for sid, p in zip(targets, prediction):
+        for sid, p, t in zip(targets, prediction, traditional, strict=True):
             if name != "final" and sid not in selected:
                 continue
             cid, plain, packet, valid_ids, sources = legacy.make_packet(
@@ -527,6 +530,7 @@ def prepare(dataset, branches=None, full_oof=False):
                 "fold": name,
                 "split": "test" if name == "final" else "development",
                 "baseline": p.tolist(),
+                "traditional": t.tolist(),
                 "development_label": None if name == "final" else labels[sid],
                 "order": order,
                 "classes": classes,
@@ -1023,15 +1027,30 @@ def score(dataset):
     temp = min(freeze["base_temperatures"], key=lambda t: loss(y, power(raw, t), order))
     base = power(raw, temp)
     locked, calibrators = [], {}
+    reviews = {}
     for model in MODELS:
         events = [cached(row, model, "framework", skills) for row in dev]
         agent = np.array(
             [event_probability(event, base[i])[0] for i, event in enumerate(events)]
         )
+        reviews[model] = (events, agent)
+    # Equal weight per model and assigned case. All providers use this same
+    # coefficient on the held-out set, including when a provider abstains.
+    shared = calibrate(
+        np.tile(y, len(MODELS)),
+        np.tile(base, (len(MODELS), 1)),
+        np.vstack([reviews[m][1] for m in MODELS]),
+        order,
+        classes,
+        freeze["agent_weights"],
+    )["global"]
+    for model in MODELS:
+        events, agent = reviews[model]
         weights = calibrate(y, base, agent, order, classes, freeze["agent_weights"])
         alpha = weights["global"]
         calibrators[model] = {
             "base_temperature": temp,
+            "shared_weight": shared,
             "weights": weights,
             "development_n": len(dev),
             "valid_agent_n": sum(e["status"] == "ok" for e in events),
@@ -1045,7 +1064,14 @@ def score(dataset):
             ap, af = event_probability(cached(row, model, "framework", skills), b)
             bp, bf = event_probability(cached(row, model, "direct", skills), b)
             cp = pool(np.array([b]), np.array([ap]), alpha)[0]
-            arms = [("S", b, False), ("B", bp, bf), ("E", ap, af), ("C", cp, af)]
+            arms = [
+                ("T", np.asarray(row["traditional"]), False),
+                ("S", b, False),
+                ("B", bp, bf),
+                ("E", ap, af),
+                ("C", cp, af),
+                ("F", pool(b, ap, shared), af),
+            ]
             if "impairment" in weights:
                 arms.append(("H", apply_heads(b[None], ap[None], weights)[0], af))
             if freeze["full_oof"]:
@@ -1135,8 +1161,18 @@ def score(dataset):
                 }
             )
         for arm, reference in (
-            ([("J", "S0"), ("J", "S"), ("S0", "S")] if "J" in arms else [])
-            + [("E", "B"), ("E", "S"), ("C", "S"), ("C", "B")]
+            ([("J", "T"), ("J", "S0"), ("J", "S"), ("S0", "S")] if "J" in arms else [])
+            + [
+                ("F", "S"),
+                ("F", "T"),
+                ("C", "F"),
+                ("S", "T"),
+                ("C", "T"),
+                ("E", "B"),
+                ("E", "S"),
+                ("C", "S"),
+                ("C", "B"),
+            ]
             + ([("H", "S"), ("H", "C")] if "H" in arms else [])
         ):
             effects.append(
@@ -1155,7 +1191,7 @@ def score(dataset):
                 }
             )
     for older, newer in pairwise(MODELS):
-        for arm in [a for a in arms if a not in ("S", "S0")]:
+        for arm in [a for a in arms if a not in ("T", "S", "S0")]:
             effects.append(
                 {
                     "dataset": dataset,
@@ -1167,6 +1203,28 @@ def score(dataset):
                     ),
                 }
             )
+    diagnostic = []
+    for arm in ("B", "E", "F"):
+        source = "E" if arm == "F" else arm
+        mask = np.array([(r["case_id"], source) not in invalid for r in test])
+        if not mask.any():
+            continue
+        for older, newer in pairwise(MODELS):
+            diagnostic.append(
+                {
+                    "arm": arm,
+                    "older": older,
+                    "newer": newer,
+                    "n": int(mask.sum()),
+                    **paired(
+                        yy[mask],
+                        matrices[newer, arm][mask],
+                        matrices[older, arm][mask],
+                        order,
+                        classes,
+                    ),
+                }
+            )
     legacy.save(
         root / "results.json",
         {
@@ -1174,6 +1232,7 @@ def score(dataset):
             "metrics": results,
             "paired": effects,
             "native_diagnostic_only": native,
+            "common_valid_paired_diagnostic_only": diagnostic,
         },
     )
     pd.DataFrame(

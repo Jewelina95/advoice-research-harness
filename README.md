@@ -1,6 +1,7 @@
 > **For AI agents:** read [`CODEMAP.md`](CODEMAP.md) first (entry points, data flow, what not to read).
 
 [模型能力与融合审计、复算及新版运行说明](docs/CAPACITY_AUDIT_zh.md)
+[本地实测、架构及复现方法](docs/CAPACITY_LOCAL_zh.md)
 
 > Frozen one-off research code lives in `src/advoice/legacy/`; skip it unless a task names it.
 > Tests: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=src python3 -m pytest -q -p no:cacheprovider`

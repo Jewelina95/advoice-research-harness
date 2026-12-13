@@ -32,8 +32,11 @@ def test_id_and_fold_guard(tmp_path):
         stack({}, [], np.array([1]), np.array([1]), [])
 
 
-def test_pipeline(tmp_path, monkeypatch):
-    ds = "PREPARE_DrivenData"
+@pytest.mark.parametrize(
+    "ds", ["PREPARE_DrivenData", "PROCESS_2", "TAUKADIAL", "NCMMSC2021_AD"]
+)
+def test_pipeline(tmp_path, monkeypatch, ds):
+    classes = r.load_all(ds)["dataset"]["labels"]
     monkeypatch.setattr(r, "ROOT", tmp_path)
     monkeypatch.setattr(r, "OUT", tmp_path / "run")
     monkeypatch.setattr(r.legacy, "ART", tmp_path)
@@ -51,7 +54,7 @@ def test_pipeline(tmp_path, monkeypatch):
             "task_type": "story",
             "language": "en",
             "split": ["train"] * 30 + ["test"] * 6,
-            "label": list(r.legacy.ORDER) * 12,
+            "label": classes * (36 // len(classes)),
         }
     )
     data.to_csv(folder / "manifest.csv", index=False)
@@ -72,7 +75,7 @@ def test_pipeline(tmp_path, monkeypatch):
     ).to_csv(src / "subject_features.csv", index=False)
     path = src / "example.npz"
     np.savez(path, subject_ids=ids, embeddings=np.arange(2 * n).reshape(n, 2))
-    r.prepare(ds, {"audio": path}, True)
+    r.prepare(ds, {"audio": path} if ds == "PREPARE_DrivenData" else {}, True)
     freeze, cases, skills = r.load_frozen(ds)
     assert freeze["agent_calibration_n"] == 30
     monkeypatch.setattr(r, "OpenAI", lambda **kw: pytest.fail("network"))
@@ -89,7 +92,9 @@ def test_pipeline(tmp_path, monkeypatch):
             ):
                 path, key = r.event_path(row, model, arm, skills)
                 value = {
-                    "probabilities": [0.6, 0.3, 0.1],
+                    "probabilities": [0.6, 0.3, 0.1]
+                    if len(classes) == 3
+                    else [0.6, 0.4, 0.0],
                     "support_ids": row["valid_ids"][:1] if arm == "framework" else [],
                     "counter_ids": [],
                     "sufficiency": "limited",
@@ -110,8 +115,11 @@ def test_pipeline(tmp_path, monkeypatch):
                 r.legacy.save(path, event)
     r.score(ds)
     result = json.loads((r.OUT / ds / "results.json").read_text())
-    assert len(result["metrics"]) == 21
+    assert len(result["metrics"]) == (27 if len(classes) == 3 else 24)
     assert len(result["native_diagnostic_only"]) == 12
+    assert len(result["common_valid_paired_diagnostic_only"]) == 6
+    settings = json.loads((r.OUT / ds / "calibrators.json").read_text())
+    assert len({c["shared_weight"] for c in settings.values()}) == 1
     event["request_hash"] = "bad"
     r.legacy.save(path, event)
     with pytest.raises(ValueError, match="identity"):
@@ -164,3 +172,25 @@ def test_bad_cache_or_contradiction():
     }
     with pytest.raises(ValueError, match="Contradictory"):
         r.validate(value, "framework", ["e1"], r.legacy.ORDER, r.legacy.ORDER)
+
+
+def test_review_routing_and_noninterference():
+    from advoice.capacity.local import references
+    from advoice.capacity.review import review_fold
+
+    text = np.array(["one two three four five five"] * 13)
+    groups = np.array(["Sentence Reading|en"] * 12 + ["Other|en"])
+    y = np.zeros(13, int)
+    fit, target = np.arange(10), np.arange(10, 13)
+    x = np.arange(26).reshape(13, 2)
+    a, receipts = review_fold(text, groups, y, fit, target)
+    z = references(x, groups, y, fit, target)
+    y[target] = 2
+    b, _ = review_fold(text, groups, y, fit, target)
+    np.testing.assert_array_equal(a, b)
+    np.testing.assert_array_equal(z, references(x, groups, y, fit, target))
+    assert receipts[0]["actions"] == ["bigram_coverage", "recheck_repetition"]
+    assert receipts[0]["repeat_end_offsets"] == [5]
+    assert not a[2].any()
+    with pytest.raises(ValueError, match="overlaps"):
+        review_fold(text, groups, y, fit, fit)

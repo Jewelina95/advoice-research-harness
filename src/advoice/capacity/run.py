@@ -19,7 +19,12 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from openai import OpenAI
+
+try:
+    from openai import OpenAI
+except ImportError:
+    OpenAI = None  # optional, offline runners never enter call_one
+
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, roc_auc_score
 from sklearn.model_selection import StratifiedKFold
@@ -301,7 +306,7 @@ def prepare_progression_source():
     return dest
 
 
-def fit_predict(x_fit, y, x_eval, order):
+def fit_predict(x_fit, y, x_eval, order, model_path=None):
     fit = x_fit.replace([np.inf, -np.inf], np.nan).astype(float)
     target = (
         x_eval.reindex(columns=fit.columns)
@@ -315,6 +320,19 @@ def fit_predict(x_fit, y, x_eval, order):
         C=0.1, max_iter=3000, class_weight="balanced", random_state=SEED
     )
     model.fit((fit - center) / scale, y)
+    if model_path:
+        legacy.save(
+            model_path,
+            {
+                "columns": list(fit.columns),
+                "median": median.tolist(),
+                "center": center.tolist(),
+                "scale": scale.tolist(),
+                "classes": model.classes_.tolist(),
+                "coef": model.coef_.tolist(),
+                "intercept": model.intercept_.tolist(),
+            },
+        )
     raw = model.predict_proba((target.fillna(median) - center) / scale)
     p = np.zeros((len(target), len(order)))
     for j, label in enumerate(model.classes_):
@@ -353,13 +371,28 @@ def finalize_packet(record):
             raise ValueError("Packet budget or privacy contract failed")
 
 
-def prepare(dataset, branches=None, full_oof=False):
+def prepare(
+    dataset, branches=None, full_oof=False, *, supervised=False, serial=False, tier=None
+):
     os.umask(0o077)
     out = OUT / dataset
-    if (out / "freeze.json").exists():
+    if out.exists() and any(out.iterdir()):
         raise FileExistsError("Use a new capacity root for a new freeze")
     manifest_path = ROOT / "data_audit/full_manifests" / dataset / "manifest.csv"
     src = source_dir(dataset)
+    source_files = {
+        "manifest": manifest_path,
+        **{
+            name: src / name
+            for name in (
+                "subject_features.csv",
+                "analysis_manifest.csv",
+                "recording_transcripts.csv",
+            )
+            if not supervised or name != "recording_transcripts.csv"
+        },
+    }
+    original_hashes = {k: legacy.sha(v) for k, v in source_files.items()}
     records = pd.read_csv(
         manifest_path,
         dtype={"subject_id": str, "case_id": str},
@@ -390,6 +423,11 @@ def prepare(dataset, branches=None, full_oof=False):
         src / "subject_features.csv", dtype={"subject_id": str}
     ).set_index("subject_id")
     features = features.drop(columns=["label"], errors="ignore")
+    if (
+        "split" in features
+        and not features["split"].eq(subjects["split"].reindex(features.index)).all()
+    ):
+        raise ValueError("Feature split mismatch")
     if not features.index.is_unique or set(features.index) != set(subjects.index):
         raise ValueError("Cached subject coverage mismatch")
     # Test labels are not loaded into the prediction workspace.
@@ -419,8 +457,12 @@ def prepare(dataset, branches=None, full_oof=False):
             key=lambda s: legacy.digest([SEED, dataset, s]),
         )[:per_class]
     }
-    transcripts = pd.read_csv(
-        src / "recording_transcripts.csv", dtype={"subject_id": str, "case_id": str}
+    transcripts = (
+        pd.DataFrame(columns=["case_id", "text"])
+        if supervised
+        else pd.read_csv(
+            src / "recording_transcripts.csv", dtype={"subject_id": str, "case_id": str}
+        )
     )
     if not transcripts.case_id.is_unique or not set(transcripts.case_id) <= set(
         records.case_id
@@ -477,7 +519,11 @@ def prepare(dataset, branches=None, full_oof=False):
             reference_label=classes[0],
         )
         evidence = pd.read_csv(path / "metric_evidence.csv", dtype={"subject_id": str})
-        cards, wide = legacy.state_frames(evidence, config["states"])
+        cards, wide = (
+            legacy.state_chunk((evidence, config["states"]))
+            if serial
+            else legacy.state_frames(evidence, config["states"])
+        )
         cards.to_csv(path / "state_cards.csv", index=False)
         wide.to_csv(path / "state_wide.csv", index=False)
         wide = wide.set_index("subject_id")
@@ -488,29 +534,48 @@ def prepare(dataset, branches=None, full_oof=False):
         )
         x = features.loc[fit + targets, cols].join(wide[state_cols])
         traditional = fit_predict(
-            features.loc[fit, cols], labels.loc[fit], features.loc[targets, cols], order
+            features.loc[fit, cols],
+            labels.loc[fit],
+            features.loc[targets, cols],
+            order,
+            path / "T_model.json" if name == "final" else None,
         )
         if matrices:
             target_indices = (
                 np.arange(len(dev), len(ids)) if name == "final" else target_ix
             )
             prediction = stack(
-                matrices, labels.loc[dev].to_numpy(), fit_ix, target_indices, order
+                matrices,
+                labels.loc[dev].to_numpy(),
+                fit_ix,
+                target_indices,
+                order,
+                path / "S_stack.json" if name == "final" else None,
             )
         else:
-            prediction = fit_predict(x.loc[fit], labels.loc[fit], x.loc[targets], order)
+            prediction = fit_predict(
+                x.loc[fit],
+                labels.loc[fit],
+                x.loc[targets],
+                order,
+                path / "S_model.json" if name == "final" else None,
+            )
         for sid, p, t in zip(targets, prediction, traditional, strict=True):
             if name != "final" and sid not in selected:
                 continue
-            cid, plain, packet, valid_ids, sources = legacy.make_packet(
-                dataset,
-                sid,
-                evidence.loc[evidence.subject_id.eq(sid)],
-                cards.loc[cards.subject_id.eq(sid)],
-                records,
-                transcripts,
-                classes,
-            )
+            if supervised:
+                cid = "c_" + legacy.digest([dataset, sid])[:20]
+                plain, packet, valid_ids, sources = {}, {}, [], {}
+            else:
+                cid, plain, packet, valid_ids, sources = legacy.make_packet(
+                    dataset,
+                    sid,
+                    evidence.loc[evidence.subject_id.eq(sid)],
+                    cards.loc[cards.subject_id.eq(sid)],
+                    records,
+                    transcripts,
+                    classes,
+                )
             if dataset == PROGRESSION:
                 plain["endpoint_definition"] = packet["endpoint_definition"] = (
                     "Predict future cognitive decline versus no decline from baseline speech; "
@@ -539,7 +604,8 @@ def prepare(dataset, branches=None, full_oof=False):
                 "valid_ids": sorted(valid_ids),
                 "source_map": sources,
             }
-            finalize_packet(row)
+            if not supervised:
+                finalize_packet(row)
             cases.append(row)
         print(
             "PREPARED",
@@ -567,20 +633,12 @@ def prepare(dataset, branches=None, full_oof=False):
         skills["ENDPOINT_SCOPE"] = (
             "The outcome is future decline/no_decline, not current diagnosis. Reference no_decline is not a healthy-control claim."
         )
-    source_files = {
-        "manifest": manifest_path,
-        **{
-            name: src / name
-            for name in (
-                "subject_features.csv",
-                "recording_transcripts.csv",
-                "analysis_manifest.csv",
-            )
-        },
-    }
+    if original_hashes != {k: legacy.sha(v) for k, v in source_files.items()}:
+        raise ValueError("Inputs changed during fitting")
     freeze = {
         "dataset": dataset,
         "models": MODELS,
+        "supervised_only": supervised,
         "seed": SEED,
         "order": order,
         "classes": classes,
@@ -595,7 +653,7 @@ def prepare(dataset, branches=None, full_oof=False):
         "reference_fitting": "fold-local training only; final references all training only",
         "manifest_path": str(manifest_path),
         "source_paths": {k: str(v) for k, v in source_files.items()},
-        "source_hashes": {k: legacy.sha(v) for k, v in source_files.items()},
+        "source_hashes": original_hashes,
         "cases_sha256": legacy.digest(cases),
         "skills_sha256": legacy.digest(skills),
         "code_sha256": legacy.sha(__file__),
@@ -624,6 +682,19 @@ def prepare(dataset, branches=None, full_oof=False):
         "privacy": "screened text and derived numeric data only; raw audio and identity map local; store=false is not ZDR certification",
         "created_utc": datetime.now(UTC).isoformat(),
     }
+    if tier is not None:
+        freeze.update(
+            data_tier=tier,
+            privacy="Local offline processing",
+            timeout_seconds=None,
+            scope=f"{tier} / "
+            + (
+                "supervised only" if supervised else "local static GGUF evidence review"
+            ),
+            evaluation_role="synthetic engineering only"
+            if tier == "synthetic"
+            else "local exploratory comparison",
+        )
     legacy.save(out / "private/cases.json", cases)
     legacy.save(out / "skills.json", skills)
     legacy.save(out / "freeze.json", freeze)
@@ -978,6 +1049,11 @@ def measurements(y, p, order, classes):
             f1_score(y, pred, labels=list(classes), average="macro", zero_division=0)
         ),
         "macro_auroc": float(np.mean(auc)) if len(auc) == len(classes) else None,
+        "balanced_accuracy": float(
+            np.mean([(pred[y == c] == c).mean() for c in classes])
+        )
+        if all((y == c).any() for c in classes)
+        else None,
         "recall": {
             c: float((pred[y == c] == c).mean()) if (y == c).any() else None
             for c in classes
@@ -1001,6 +1077,8 @@ def paired(y, p, q, order, classes):
         return np.mean(scores, axis=0)
 
     deltas = boot(pred) - boot(other)
+    acc_diff = (pred == y).astype(float) - (other == y)
+    acc_ci = np.quantile(acc_diff[ix].mean(axis=1) * 100, [0.025, 0.975])
     return {
         "macro_f1_delta": float(
             f1_score(y, pred, labels=list(classes), average="macro", zero_division=0)
@@ -1008,6 +1086,12 @@ def paired(y, p, q, order, classes):
         ),
         "ci_low": float(np.quantile(deltas, 0.025)),
         "ci_high": float(np.quantile(deltas, 0.975)),
+        "accuracy_ci_low_pp": float(acc_ci[0]),
+        "accuracy_ci_high_pp": float(acc_ci[1]),
+        "recall_delta_pp": {
+            c: float(100 * acc_diff[y == c].mean()) if (y == c).any() else None
+            for c in classes
+        },
         "accuracy_delta_pp": float(100 * ((pred == y).mean() - (other == y).mean())),
         "changed": int((pred != other).sum()),
         "probability_changed": int(np.any(p != q, axis=1).sum()),
@@ -1056,7 +1140,7 @@ def development_gate(y, raw, agent, valid, folds, order, classes, temperatures):
     }
 
 
-def score(dataset):
+def score(dataset, *, lock_only=False):
     freeze, cases, skills = load_frozen(dataset)
     order, classes = tuple(freeze["order"]), tuple(freeze["classes"])
     dev = [r for r in cases if r["split"] == "development"]
@@ -1068,89 +1152,114 @@ def score(dataset):
     temp = min(freeze["base_temperatures"], key=lambda t: loss(y, power(raw, t), order))
     base = power(raw, temp)
     locked, calibrators = [], {}
-    reviews = {}
-    for model in MODELS:
-        events = [cached(row, model, "framework", skills) for row in dev]
-        agent = np.array(
-            [event_probability(event, base[i])[0] for i, event in enumerate(events)]
-        )
-        reviews[model] = (events, agent)
-    # Equal weight per model and assigned case. All providers use this same
-    # coefficient on the held-out set, including when a provider abstains.
-    shared = calibrate(
-        np.tile(y, len(MODELS)),
-        np.tile(base, (len(MODELS), 1)),
-        np.vstack([reviews[m][1] for m in MODELS]),
-        order,
-        classes,
-        freeze["agent_weights"],
-    )["global"]
-    for model in MODELS:
-        events, agent = reviews[model]
-        weights = calibrate(y, base, agent, order, classes, freeze["agent_weights"])
-        alpha = weights["global"]
-        calibrators[model] = {
-            "base_temperature": temp,
-            "shared_weight": shared,
-            "weights": weights,
-            "development_n": len(dev),
-            "valid_agent_n": sum(e["status"] == "ok" for e in events),
-        }
-        if freeze["full_oof"]:
-            adjust, calibrators[model]["adjustment"] = fit_adjustment(
-                y, base, agent, [e["status"] == "ok" for e in events], order, classes
-            )
-            gate = development_gate(
-                y,
-                raw,
-                agent,
-                [e["status"] == "ok" for e in events],
-                [r["fold"] for r in dev],
-                order,
-                classes,
-                freeze["base_temperatures"],
-            )
-            calibrators[model]["gate"] = gate
-            enabled = calibrators[model]["adjustment"]["joint_enabled"]
+    if freeze.get("supervised_only"):
+        if MODELS != ("supervised",):
+            raise ValueError("Unexpected baseline identity")
+        calibrators["supervised"] = {"base_temperature": temp}
         for row in test:
-            b = power(row["baseline"], temp)
-            ap, af = event_probability(cached(row, model, "framework", skills), b)
-            bp, bf = event_probability(cached(row, model, "direct", skills), b)
-            cp = pool(np.array([b]), np.array([ap]), alpha)[0]
-            arms = [
-                ("T", np.asarray(row["traditional"]), False),
-                ("S", b, False),
-                ("B", bp, bf),
-                ("E", ap, af),
-                ("C", cp, af),
-                ("F", pool(b, ap, shared), af),
-            ]
-            if "impairment" in weights:
-                arms.append(("H", apply_heads(b[None], ap[None], weights)[0], af))
-            if freeze["full_oof"]:
-                s0, joint = adjust(b[None], ap[None], [not af])
-                arms.extend(
-                    [
-                        ("S0", s0[0], False),
-                        ("J", joint[0], af or not enabled),
-                        (
-                            "G",
-                            joint[0] if gate["enabled"] else s0[0],
-                            af or not gate["enabled"],
-                        ),
-                    ]
-                )
-            for arm, p, fallback in arms:
+            for arm, p in (
+                ("T", row["traditional"]),
+                ("S", power(row["baseline"], temp).tolist()),
+            ):
                 locked.append(
                     {
                         "dataset": dataset,
                         "case_id": row["case_id"],
-                        "model": model,
+                        "model": "supervised",
                         "arm": arm,
-                        "probabilities": p.tolist(),
-                        "fallback": fallback,
+                        "probabilities": p,
+                        "fallback": False,
                     }
                 )
+    else:
+        reviews = {}
+        for model in MODELS:
+            events = [cached(row, model, "framework", skills) for row in dev]
+            agent = np.array(
+                [event_probability(event, base[i])[0] for i, event in enumerate(events)]
+            )
+            reviews[model] = (events, agent)
+        # Equal weight per model and assigned case. All providers use this same
+        # coefficient on the held-out set, including when a provider abstains.
+        shared = calibrate(
+            np.tile(y, len(MODELS)),
+            np.tile(base, (len(MODELS), 1)),
+            np.vstack([reviews[m][1] for m in MODELS]),
+            order,
+            classes,
+            freeze["agent_weights"],
+        )["global"]
+        for model in MODELS:
+            events, agent = reviews[model]
+            weights = calibrate(y, base, agent, order, classes, freeze["agent_weights"])
+            alpha = weights["global"]
+            calibrators[model] = {
+                "base_temperature": temp,
+                "shared_weight": shared,
+                "weights": weights,
+                "development_n": len(dev),
+                "valid_agent_n": sum(e["status"] == "ok" for e in events),
+            }
+            if freeze["full_oof"]:
+                adjust, calibrators[model]["adjustment"] = fit_adjustment(
+                    y,
+                    base,
+                    agent,
+                    [e["status"] == "ok" for e in events],
+                    order,
+                    classes,
+                )
+                gate = development_gate(
+                    y,
+                    raw,
+                    agent,
+                    [e["status"] == "ok" for e in events],
+                    [r["fold"] for r in dev],
+                    order,
+                    classes,
+                    freeze["base_temperatures"],
+                )
+                calibrators[model]["gate"] = gate
+                enabled = calibrators[model]["adjustment"]["joint_enabled"]
+            for row in test:
+                b = power(row["baseline"], temp)
+                ap, af = event_probability(cached(row, model, "framework", skills), b)
+                bp, bf = event_probability(cached(row, model, "direct", skills), b)
+                cp = pool(np.array([b]), np.array([ap]), alpha)[0]
+                arms = [
+                    ("T", np.asarray(row["traditional"]), False),
+                    ("S", b, False),
+                    ("B", bp, bf),
+                    ("E", ap, af),
+                    ("C", cp, af),
+                    ("F", pool(b, ap, shared), af),
+                ]
+                if "impairment" in weights:
+                    arms.append(("H", apply_heads(b[None], ap[None], weights)[0], af))
+                if freeze["full_oof"]:
+                    s0, joint = adjust(b[None], ap[None], [not af])
+                    arms.extend(
+                        [
+                            ("S0", s0[0], False),
+                            ("J", joint[0], af or not enabled),
+                            (
+                                "G",
+                                joint[0] if gate["enabled"] else s0[0],
+                                af or not gate["enabled"],
+                            ),
+                        ]
+                    )
+                for arm, p, fallback in arms:
+                    locked.append(
+                        {
+                            "dataset": dataset,
+                            "case_id": row["case_id"],
+                            "model": model,
+                            "arm": arm,
+                            "probabilities": p.tolist(),
+                            "fallback": fallback,
+                        }
+                    )
     root = OUT / dataset
     path = root / "private/locked_predictions.json"
     payload = {
@@ -1164,6 +1273,41 @@ def score(dataset):
     if not path.exists():
         legacy.save(path, payload)
     legacy.save(root / "calibrators.json", calibrators)
+    if not lock_only:
+        evaluate_locked(dataset)
+
+
+def evaluate_locked(dataset):
+    freeze, cases, _ = load_frozen(dataset)
+    order, classes = tuple(freeze["order"]), tuple(freeze["classes"])
+    test = sorted(
+        [r for r in cases if r["split"] == "test"], key=lambda r: r["case_id"]
+    )
+    root = OUT / dataset
+    payload = json.loads((root / "private/locked_predictions.json").read_text())
+    if payload.pop("sha256") != legacy.digest(payload) or payload[
+        "freeze_hash"
+    ] != legacy.digest(freeze):
+        raise ValueError("Prediction lock integrity mismatch")
+    locked, calibrators = payload["rows"], payload["calibrators"]
+    expected = {"T", "S"}
+    if not freeze.get("supervised_only"):
+        expected.update(["B", "E", "C", "F"])
+        if freeze["full_oof"]:
+            expected.update(["S0", "J", "G"])
+        if tuple(order) == legacy.ORDER and len(classes) == 3:
+            expected.add("H")
+    required = {(x["case_id"], m, a) for x in test for m in MODELS for a in expected}
+    if (
+        len(locked) != len(required)
+        or {(x["case_id"], x["model"], x["arm"]) for x in locked} != required
+    ):
+        raise ValueError("Incomplete prediction matrix")
+    for x in locked:
+        probabilities(x["probabilities"], order, classes)
+    for k, path in freeze["source_paths"].items():
+        if legacy.sha(path) != freeze["source_hashes"][k]:
+            raise ValueError("Source changed before scoring")
     manifest_path = Path(freeze["manifest_path"])
     if legacy.sha(manifest_path) != freeze["source_hashes"]["manifest"]:
         raise ValueError("Manifest changed before scoring")
@@ -1177,7 +1321,7 @@ def score(dataset):
         "c_" + legacy.digest([dataset, r.subject_id])[:20]: r.label
         for r in labels.itertuples()
     }
-    yy = np.array([truth[row["case_id"]] for row in test])
+    yy = np.array([truth.get(row["case_id"], "") for row in test])
     if (
         len(test) != len(truth)
         or set(truth) != {r["case_id"] for r in test}
@@ -1259,6 +1403,8 @@ def score(dataset):
             ]
             + ([("H", "S"), ("H", "C")] if "H" in arms else [])
         ):
+            if arm not in arms or reference not in arms:
+                continue
             effects.append(
                 {
                     "dataset": dataset,
@@ -1289,6 +1435,8 @@ def score(dataset):
             )
     diagnostic = []
     for arm in ("B", "E", "F"):
+        if arm not in arms:
+            continue
         source = "E" if arm == "F" else arm
         mask = np.array([(r["case_id"], source) not in invalid for r in test])
         if not mask.any():

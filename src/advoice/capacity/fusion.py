@@ -9,7 +9,7 @@ from sklearn.model_selection import StratifiedKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from .packets import SEED, sha
+from .packets import SEED, save, sha
 
 
 def embeddings(paths, subjects):
@@ -33,7 +33,7 @@ def embeddings(paths, subjects):
     return matrices, hashes
 
 
-def stack(branches, labels, fit, target, order):
+def stack(branches, labels, fit, target, order, model_path=None):
     """Only subject-local inputs here. Label-derived state references stay outside inner CV."""
 
     def model(c):
@@ -55,18 +55,48 @@ def stack(branches, labels, fit, target, order):
         )
     )
     train, test = [], []
-    for x in branches.values():
+
+    def export(pipe):
+        imp, scale, lr = pipe.steps[0][1], pipe.steps[1][1], pipe.steps[2][1]
+        keep = np.isfinite(imp.statistics_)
+        return {
+            "keep": np.flatnonzero(keep).tolist(),
+            "median": imp.statistics_[keep].tolist(),
+            "center": scale.mean_.tolist(),
+            "scale": scale.scale_.tolist(),
+            "coef": lr.coef_.tolist(),
+            "intercept": lr.intercept_.tolist(),
+            "class_indices": lr.classes_.tolist(),
+        }
+
+    fitted = {}
+    for name, x in branches.items():
         oof = np.empty((len(fit), len(classes)))
         for a, b in folds:
             oof[b] = model(0.05).fit(x[fit[a]], y[a]).predict_proba(x[fit[b]])
         train.append(oof)
-        test.append(model(0.05).fit(x[fit], y).predict_proba(x[target]))
+        branch = model(0.05).fit(x[fit], y)
+        test.append(branch.predict_proba(x[target]))
+        if model_path:
+            fitted[name] = export(branch)
 
     def logits(parts):
         return np.log(np.clip(np.hstack(parts), 1e-6, 1))
 
     result = np.zeros((len(target), len(order)))
-    result[:, classes] = model(0.1).fit(logits(train), y).predict_proba(logits(test))
+    meta = model(0.1).fit(logits(train), y)
+    result[:, classes] = meta.predict_proba(logits(test))
+    if model_path:
+        save(
+            model_path,
+            {
+                "order": order,
+                "branch_order": list(branches),
+                "branches": fitted,
+                "meta": export(meta),
+                "clip_min": 1e-6,
+            },
+        )
     return result
 
 

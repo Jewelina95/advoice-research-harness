@@ -121,7 +121,24 @@ def test_pipeline(tmp_path, monkeypatch, ds):
                     )
                     del event["output"]
                 r.legacy.save(path, event)
-    r.score(ds)
+    r.score(ds, lock_only=True)
+    assert not (r.OUT / ds / "results.json").exists()
+    if ds == "PREPARE_DrivenData":
+        assert (r.OUT / ds / "private/fold_final/S_stack.json").exists()
+    with monkeypatch.context() as no_refit:
+        no_refit.setattr(
+            r, "fit_adjustment", lambda *a: pytest.fail("unexpected refit")
+        )
+        no_refit.setattr(r, "cached", lambda *a: pytest.fail("unexpected inference"))
+        r.evaluate_locked(ds)
+    lock = r.OUT / ds / "private/locked_predictions.json"
+    original = lock.read_bytes()
+    broken = json.loads(original)
+    broken["rows"].pop()
+    r.legacy.save(lock, broken)
+    with pytest.raises(ValueError, match="integrity"):
+        r.evaluate_locked(ds)
+    lock.write_bytes(original)
     result = json.loads((r.OUT / ds / "results.json").read_text())
     assert len(result["metrics"]) == (30 if len(classes) == 3 else 27)
     assert len(result["native_diagnostic_only"]) == 12
